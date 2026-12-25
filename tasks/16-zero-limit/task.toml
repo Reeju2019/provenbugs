@@ -1,0 +1,5 @@
+title = "Let users set their own alert limit"
+description = "The limit was fixed at 30 degrees. Users can now set it for each room."
+file = "alerts.py"
+category = "errors"
+bug = "A limit of 0 degrees is ignored and 30 is used."

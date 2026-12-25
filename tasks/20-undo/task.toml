@@ -1,0 +1,5 @@
+title = "Add undo"
+description = "Every change can now be taken back."
+file = "drawing.py"
+category = "state"
+bug = "The saved step is the same list as the drawing, so undo brings nothing back."

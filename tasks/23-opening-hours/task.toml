@@ -1,0 +1,5 @@
+title = "Support bars that close after midnight"
+description = "A bar that is open from 18 to 2 was always shown as closed."
+file = "hours.py"
+category = "time"
+bug = "A bar with late hours counts as open all day."

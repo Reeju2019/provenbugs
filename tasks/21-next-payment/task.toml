@@ -1,0 +1,5 @@
+title = "Work out later payment dates"
+description = "Subscriptions can now show any future payment and not only the first one."
+file = "payments.py"
+category = "time"
+bug = "A payment that falls in December raises an error."

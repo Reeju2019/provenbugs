@@ -1,0 +1,5 @@
+title = "Limit requests per minute"
+description = "Adds a sliding window limit for each client."
+file = "limiter.py"
+category = "boundary"
+bug = "One request more than the limit is let through."

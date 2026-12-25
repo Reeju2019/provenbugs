@@ -1,0 +1,5 @@
+title = "Give members the better discount"
+description = "Members get 10 percent off or their voucher, whichever saves more. The two do not add up."
+file = "price.py"
+category = "logic"
+bug = "Members pay the higher of the two prices."

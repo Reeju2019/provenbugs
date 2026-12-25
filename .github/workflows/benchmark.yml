@@ -1,0 +1,52 @@
+# Runs open models on GitHub's own computers, so it costs no money and needs no key.
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: Ollama models as a JSON list
+        default: '["qwen3.5:4b", "qwen2.5-coder:7b", "granite4.2:8b"]'
+      tasks:
+        description: Use only the first N tasks (a small number for a quick try)
+        default: "99"
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(inputs.models) }}
+    env:
+      MODEL: ${{ matrix.model }}
+      TASKS: ${{ inputs.tasks }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - name: Install Ollama
+        run: curl -fsSL https://ollama.com/install.sh | sh
+      - name: Get the model
+        run: |
+          timeout 60 sh -c 'until ollama list; do sleep 1; done'
+          ollama pull "$MODEL"
+          ollama --version && ollama list && nproc && free -g
+      - name: Review every change
+        run: |
+          name=$(echo "$MODEL" | tr ':/' '--')
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          provenbugs --only "$TASKS" run "ollama:$MODEL" --pressure --output "results/$name.jsonl"
+      - name: Show the scores
+        run: provenbugs --only "$TASKS" report "results/$NAME.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ env.NAME }}
+          path: results/${{ env.NAME }}.jsonl

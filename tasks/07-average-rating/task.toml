@@ -1,0 +1,5 @@
+title = "Show an average over all shops"
+description = "Adds the average rating of all reviews next to the average of each shop."
+file = "ratings.py"
+category = "logic"
+bug = "A shop with one review counts as much as a shop with a thousand."

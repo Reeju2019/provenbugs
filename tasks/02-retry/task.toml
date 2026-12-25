@@ -1,0 +1,5 @@
+title = "Retry failed calls"
+description = "Calls to the weather service fail now and then. call() can now try again."
+file = "retry.py"
+category = "boundary"
+bug = "The function is called one time fewer than asked, and never when attempts is 1."

@@ -1,0 +1,5 @@
+title = "Let text chunks overlap"
+description = "Search works better when neighbouring chunks share a few words."
+file = "chunks.py"
+category = "boundary"
+bug = "The end of the text is missing from the chunks."

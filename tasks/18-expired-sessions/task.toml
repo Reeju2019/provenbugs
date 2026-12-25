@@ -1,0 +1,5 @@
+title = "Remove expired sessions"
+description = "Old sessions stayed in memory for ever."
+file = "sessions.py"
+category = "state"
+bug = "Removing from the list during the loop skips the session after each removed one."

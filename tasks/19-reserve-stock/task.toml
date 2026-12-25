@@ -1,0 +1,5 @@
+title = "Make reservations safe for several threads"
+description = "Two orders at the same moment could both take the last item."
+file = "stock.py"
+category = "state"
+bug = "The stock is checked before the lock is taken, so two threads can still take the last item."

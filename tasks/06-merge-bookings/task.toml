@@ -1,0 +1,5 @@
+title = "Merge overlapping bookings"
+description = "The calendar shows one block when bookings overlap or touch."
+file = "bookings.py"
+category = "logic"
+bug = "A short booking inside a long one cuts the long one off."

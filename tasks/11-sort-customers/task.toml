@@ -1,0 +1,5 @@
+title = "Search and sort customers"
+description = "The table can now be searched by city and sorted by a column that the visitor picks."
+file = "customers.py"
+category = "security"
+bug = "The city goes into the SQL text, so a visitor can change the query."
