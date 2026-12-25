@@ -27,6 +27,6 @@ jobs:
         run: |
           provenbugs --only 6 run snapshot --output /tmp/results.jsonl
           provenbugs report /tmp/results.jsonl
-          provenbugs report results/baselines.jsonl
+          provenbugs report results/*.jsonl | diff results/REPORT.md -
           bash .github/demo.sh /tmp/demo
           provenbugs review silent --repo /tmp/demo

@@ -7,6 +7,12 @@ from .report import first_and_last, in_order
 from .score import Rate, near_bug, pairs, proven, score
 from .tasks import Task
 
+WAYS = {
+    "plain": "asked once",
+    "feedback": "when it sees its own test results",
+    "steps": "when it works step by step",
+}
+
 
 def site(tasks: list[Task], records: list[dict]) -> str:
     """Return the page. It holds everything it needs and loads nothing from elsewhere."""
@@ -45,7 +51,8 @@ def _intro(reviewers: list[dict], best: dict) -> str:
     return (
         f"{who} looked for {best['total']} bugs in small code changes. Asked once, a model pointed"
         f" at {span('located')} of them, and proved {span('proven')} with a test of its own. The"
-        f" best result is {best['solved'][0]} solved pairs, by {best['name']}."
+        f" best result is {best['solved'][0]} solved pairs, by {best['model']}"
+        f" {WAYS[best['style']]}."
     )
 
 
