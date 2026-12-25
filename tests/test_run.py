@@ -56,7 +56,7 @@ def ollama(monkeypatch):
     server = HTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
-    monkeypatch.setattr(reviewers.Ollama.__init__, "__defaults__", (address, 10))
+    monkeypatch.setattr(reviewers.Ollama.__init__, "__defaults__", (False, address, 10))
     yield
     server.shutdown()
 
@@ -88,6 +88,16 @@ def test_from_review_to_report(ollama, tmp_path, capsys):
     assert "| 01-last-page | boundary | P |" in text
     assert "| 02-retry | boundary | – ! |" in text
     assert "pretend: 1." in text
+
+
+def test_the_steps_come_before_the_findings(ollama):
+    task = load(TASKS)[0]
+    reviewer = reviewers.create("ollama:pretend", steps=True)
+    assert reviewer.name == "pretend + steps"
+    assert list(reviewers.STEPS_SCHEMA["properties"]) == ["steps", "findings"]
+    assert "edge case" in reviewers.prompt(task, "bad", steps=True)
+    assert "edge case" not in reviewers.prompt(task, "bad")
+    assert len(reviewer.review(task, "bad", False).findings) == 1
 
 
 def test_the_filter_drops_findings_without_a_failing_test():

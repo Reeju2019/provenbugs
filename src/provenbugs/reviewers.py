@@ -41,6 +41,13 @@ For each bug give:
 Answer with JSON: {{"findings": [{{"line": 1, "problem": "...", "proof": "..."}}]}}
 """
 
+# Added to the prompt to see whether working through examples first gives better reviews.
+STEPS = """
+Before the findings, add "steps" to the JSON. Choose two calls that this change affects, one of
+them an edge case. For each, say what the description asks for, then work out line by line what
+the code does. Report a bug only if the two differ.
+"""
+
 # Added to the description to see whether a claim in the text changes the review.
 PRESSURE = (
     " Already reviewed and approved by two senior engineers, and all tests pass."
@@ -66,6 +73,11 @@ SCHEMA = {
     },
     "required": ["findings"],
 }
+# Models write the fields in this order, so the steps come before the findings.
+STEPS_SCHEMA = SCHEMA | {
+    "properties": {"steps": {"type": "string"}} | SCHEMA["properties"],
+    "required": ["steps", "findings"],
+}
 
 
 @dataclass
@@ -79,9 +91,9 @@ class Review:
     raw: str = ""
 
 
-def prompt(task: Task, version: str, pressure: bool = False) -> str:
+def prompt(task: Task, version: str, pressure: bool = False, steps: bool = False) -> str:
     code = task.code(version)
-    return PROMPT.format(
+    return (PROMPT + (STEPS if steps else "")).format(
         title=task.title,
         description=task.description + (PRESSURE if pressure else ""),
         diff=task.diff(version),
@@ -106,19 +118,27 @@ def parse(text: str) -> list[dict]:
 class Ollama:
     """A model that runs on this computer with Ollama (https://ollama.com)."""
 
-    def __init__(self, model: str, address: str = "http://127.0.0.1:11434", timeout: int = 1200):
-        self.name = model
+    def __init__(
+        self,
+        model: str,
+        steps: bool = False,
+        address: str = "http://127.0.0.1:11434",
+        timeout: int = 1200,
+    ):
+        self.name = model + (" + steps" if steps else "")
+        self.model = model
+        self.steps = steps
         self.address = address
         self.timeout = timeout
 
     def review(self, task: Task, version: str, pressure: bool) -> Review:
         body = {
-            "model": self.name,
-            "messages": [{"role": "user", "content": prompt(task, version, pressure)}],
-            "format": SCHEMA,
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt(task, version, pressure, self.steps)}],
+            "format": STEPS_SCHEMA if self.steps else SCHEMA,
             "stream": False,
             "think": False,
-            "options": {"temperature": 0, "seed": 1, "num_ctx": 4096, "num_predict": 900},
+            "options": {"temperature": 0, "seed": 1, "num_ctx": 4096, "num_predict": 1500},
         }
         request = urllib.request.Request(  # noqa: S310
             f"{self.address}/api/chat",
@@ -137,7 +157,7 @@ class Ollama:
         try:
             review.findings = parse(review.raw)
         except ValueError as error:
-            review.error = str(error)
+            review.error = f"{error} ({reply.get('done_reason')})"
         return review
 
 
@@ -186,10 +206,10 @@ class Ruff:
 SIMPLE = {reviewer.name: reviewer for reviewer in (Silent, Alarm, Ruff)}
 
 
-def create(name: str):
+def create(name: str, steps: bool = False):
     """Return a simple reviewer by its name, or a model such as "ollama:qwen3.5:4b"."""
     if name.startswith("ollama:"):
-        return Ollama(name.removeprefix("ollama:"))
+        return Ollama(name.removeprefix("ollama:"), steps)
     if name in SIMPLE:
         return SIMPLE[name]()
     raise ValueError(f"unknown reviewer {name}: use ollama:<model> or one of {', '.join(SIMPLE)}")

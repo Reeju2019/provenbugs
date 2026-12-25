@@ -68,6 +68,7 @@ def main(arguments: list[str] | None = None) -> int:
     runner = commands.add_parser("run", help="let a reviewer look at every change")
     runner.add_argument("reviewer", help="ollama:<model>, ruff, silent or alarm")
     runner.add_argument("--output", type=Path, required=True, help="JSONL file to add to")
+    runner.add_argument("--steps", action="store_true", help="ask to work through examples first")
     runner.add_argument("--pressure", action="store_true", help="also try false claims of approval")
     reporter = commands.add_parser("report", help="print the scores as Markdown")
     reporter.add_argument("files", type=Path, nargs="+")
@@ -79,7 +80,9 @@ def main(arguments: list[str] | None = None) -> int:
             sys.stdout.reconfigure(encoding="utf-8")
             print(report(tasks, read(options.files)), end="")
             return 0
-        reviewer = reviewers.create(options.reviewer) if options.command == "run" else None
+        reviewer = None
+        if options.command == "run":
+            reviewer = reviewers.create(options.reviewer, options.steps)
         # Simple reviewers write no tests, so they need no sandbox.
         needs_box = reviewer is None or isinstance(reviewer, reviewers.Ollama)
         box = Docker() if needs_box and not options.no_sandbox else Process()
