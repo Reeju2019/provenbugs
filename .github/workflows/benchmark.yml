@@ -32,10 +32,14 @@ jobs:
           python-version: "3.13"
       - run: pip install -e .
       - name: Install Ollama
-        run: curl -fsSL https://ollama.com/install.sh | sh
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          # The service of the installer does not always start here, so start the server by hand.
+          sudo systemctl disable --now ollama || true
+          nohup ollama serve > ollama.log 2>&1 &
       - name: Get the model
         run: |
-          timeout 60 sh -c 'until ollama list; do sleep 1; done'
+          timeout 60 sh -c 'until ollama list 2> /dev/null; do sleep 1; done'
           ollama pull "$MODEL"
           ollama --version && ollama list && nproc && free -g
       - name: Review every change
@@ -43,9 +47,12 @@ jobs:
           name=$(echo "$MODEL" | tr ':/' '--')
           echo "NAME=$name" >> "$GITHUB_ENV"
           provenbugs --only "$TASKS" run "ollama:$MODEL" --pressure --output "results/$name.jsonl"
+      - name: Show every answer
+        if: always()
+        run: cat "results/$NAME.jsonl"; tail -n 20 ollama.log
       - name: Show the scores
         run: provenbugs --only "$TASKS" report "results/$NAME.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: results-${{ env.NAME }}
