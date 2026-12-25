@@ -89,7 +89,8 @@ def main(arguments: list[str] | None = None) -> int:
             reviewer = reviewers.create(options.reviewer, options.style)
             box = Process() if options.no_sandbox else Docker(options.image)
             return review(options.repo, options.base, reviewer, box, options.all)
-        tasks = load(options.tasks)[: options.only]
+        number, parts = options.part
+        tasks = load(options.tasks)[: options.only][number - 1 :: parts]
         if options.command == "check":
             return check(tasks, Process() if options.no_sandbox else Docker())
         if options.command == "run":
@@ -116,10 +117,24 @@ def main(arguments: list[str] | None = None) -> int:
         return 2
 
 
+def _part(text: str) -> tuple[int, int]:
+    number, _, parts = text.partition("/")
+    if not 1 <= int(number) <= int(parts):
+        raise ValueError(text)
+    return int(number), int(parts)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="provenbugs", description=__doc__)
     parser.add_argument("--tasks", type=Path, default=Path("tasks"), help="folder with the tasks")
     parser.add_argument("--only", type=int, metavar="N", help="use only the first N tasks")
+    parser.add_argument(
+        "--part",
+        type=_part,
+        default=(1, 1),
+        metavar="K/N",
+        help="use only part K of N, to share the work between computers",
+    )
     parser.add_argument(
         "--no-sandbox",
         action="store_true",

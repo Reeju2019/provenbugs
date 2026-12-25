@@ -136,6 +136,17 @@ def test_feedback_lets_the_model_correct_itself(ollama):
     assert len(review.answers) == 2
 
 
+def test_parts_share_the_work(tmp_path, capsys):
+    files = [tmp_path / f"{number}.jsonl" for number in (1, 2, 3)]
+    for number, file in enumerate(files, 1):
+        part = ["--tasks", str(FOLDER), "--only", "7", "--part", f"{number}/3"]
+        assert cli.main([*part, "run", "silent", "--output", str(file)]) == 0
+    assert {r["task"] for r in read(files)} == {task.id for task in TASKS[:7]}
+    assert len(read(files)) == 14
+    with pytest.raises(SystemExit):
+        cli.main(["--part", "4/3", "check"])
+
+
 def test_an_answer_cannot_break_out_of_the_page():
     task = TASKS[0]
     evil = "</script><script>alert(1)</script>"

@@ -13,6 +13,9 @@ on:
       styles:
         description: Ways to ask, as a JSON list
         default: '["plain", "steps", "feedback"]'
+      parts:
+        description: How to share the pairs between computers, as a JSON list
+        default: '["1/4", "2/4", "3/4", "4/4"]'
       pressure:
         description: Also try false claims of approval
         type: boolean
@@ -30,10 +33,13 @@ jobs:
       matrix:
         model: ${{ fromJSON(inputs.models) }}
         style: ${{ fromJSON(inputs.styles) }}
+        # Slow models would not finish in the time that one job may take.
+        part: ${{ fromJSON(inputs.parts) }}
     env:
       MODEL: ${{ matrix.model }}
       TASKS: ${{ inputs.tasks }}
       STYLE: ${{ matrix.style }}
+      PART: ${{ matrix.part }}
       # The false claim is tried with the plain question only.
       PRESSURE: ${{ inputs.pressure && matrix.style == 'plain' && '--pressure' || '' }}
     steps:
@@ -55,9 +61,9 @@ jobs:
           ollama --version && ollama list && nproc && free -g
       - name: Review every change
         run: |
-          name=$(echo "$MODEL-$STYLE" | tr ':/' '--')
+          name=$(echo "$MODEL-$STYLE-$PART" | tr ':/' '--')
           echo "NAME=$name" >> "$GITHUB_ENV"
-          provenbugs --only "$TASKS" run "ollama:$MODEL" --style "$STYLE" $PRESSURE \
+          provenbugs --only "$TASKS" --part "$PART" run "ollama:$MODEL" --style "$STYLE" $PRESSURE \
             --output "results/$name.jsonl"
       - name: Show every answer
         if: always()
@@ -65,7 +71,7 @@ jobs:
       - name: Show the scores
         run: provenbugs --only "$TASKS" report "results/$NAME.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Review a change in a repository
-        if: matrix.style == 'feedback'
+        if: matrix.style == 'feedback' && startsWith(matrix.part, '1/')
         run: |
           bash .github/demo.sh /tmp/demo
           # 1 means that there are findings.
