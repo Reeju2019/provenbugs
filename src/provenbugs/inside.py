@@ -57,18 +57,12 @@ with open(result, "w", encoding="utf-8", errors="replace") as file:
 '''
 
 
-def checks_nothing(test):
-    """Return what is wrong with a test that could never fail, or that is not Python."""
-    try:
-        nodes = list(ast.walk(ast.parse(test)))
-    except (SyntaxError, ValueError) as error:
-        return f"{type(error).__name__}: {error}"
+def checks_something(nodes):
+    """Return False for a test that could only fail if the code raises an error."""
     # Besides `assert` there are pytest.raises, pytest.fail and self.assertEqual.
     names = {n.attr if isinstance(n, ast.Attribute) else getattr(n, "id", "") for n in nodes}
     checks = any(name in ("raises", "fail") or name.startswith("assert") for name in names)
-    if checks or any(isinstance(n, ast.Assert | ast.Raise) for n in nodes):
-        return ""
-    return "The test checks nothing."
+    return checks or any(isinstance(n, ast.Assert | ast.Raise) for n in nodes)
 
 
 def run(job, folder):
@@ -77,9 +71,10 @@ def run(job, folder):
         path = Path(code, name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(base64.b64decode(data))
-    problem = checks_nothing(job["test"])
-    if problem:
-        return "invalid", problem
+    try:
+        nodes = list(ast.walk(ast.parse(job["test"])))
+    except (SyntaxError, ValueError) as error:
+        return "invalid", f"{type(error).__name__}: {error}"
     Path(test).write_text(job["test"], encoding="utf-8", errors="replace")
     Path(test + ".ini").touch()
     paths = [str(Path(code, path)) for path in job["paths"]]
@@ -102,6 +97,8 @@ def run(job, folder):
     # A file without test functions is fine as long as its own lines check something.
     if outcome == "pass" and not ran and "def test" in job["test"]:
         return "invalid", "No test function ran."
+    if outcome == "pass" and not checks_something(nodes):
+        detail = "The test checks nothing."
     return str(outcome), str(detail)
 
 

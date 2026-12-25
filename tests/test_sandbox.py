@@ -57,7 +57,8 @@ def box(request):
         ("from half import missing\nassert missing", "invalid"),
         ("from half import half\ndef test_half(fixture):\n    assert half(5) == 3", "invalid"),
         ("this is not Python", "invalid"),
-        ("from half import half\nhalf(5)", "invalid"),
+        ("from half import half\nhalf(5)", "pass"),
+        ("from half import half\nhalf(0)", "crash"),
         ("raise SystemExit", "invalid"),
         ("print('pass')\nassert False", "assert"),
     ],
@@ -70,6 +71,11 @@ def test_a_failure_says_what_the_values_were(box):
     detail = box.run(HALF, "from half import half\nassert half(4) == 3").detail
     assert "2.5 == 3" in detail
     assert "ZeroDivisionError" in box.run(HALF, "from half import half\nassert half(0)").detail
+
+
+def test_a_test_without_a_check_says_so(box):
+    result = box.run(HALF, "from half import half\nprint(half(5))")
+    assert result == ("pass", "The test checks nothing.")
 
 
 @pytest.mark.parametrize(

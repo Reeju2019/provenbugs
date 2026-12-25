@@ -3,6 +3,7 @@
 import json
 from importlib.resources import files
 
+from .report import in_order
 from .score import Rate, near_bug, pairs, proven, score
 from .tasks import Task
 
@@ -10,7 +11,7 @@ from .tasks import Task
 def site(tasks: list[Task], records: list[dict]) -> str:
     """Return the page. It holds everything it needs and loads nothing from elsewhere."""
     groups = {}
-    for record in records:
+    for record in in_order(records):
         # Reviewers that write no text have no answers to show.
         if not record["pressure"] and record["tokens_out"]:
             groups.setdefault(record["reviewer"], []).append(record)

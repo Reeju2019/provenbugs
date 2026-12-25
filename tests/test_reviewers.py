@@ -29,10 +29,18 @@ def test_answers_in_the_wrong_shape(text):
         "from a import b\nassert b",
         r"from a import b\nassert b",  # the line ends as two characters
         "```python\nfrom a import b\nassert b\n```",
+        'from a import b\nassert b"}]\n}',
     ],
 )
 def test_habits_of_small_models_are_undone(written):
     assert parse(answer(written))[0]["proof"] == "from a import b\nassert b"
+
+
+@pytest.mark.parametrize(
+    "written", ["assert f() == [1]", "assert {'a': 1}", "assert (1", "x = }", ""]
+)
+def test_other_code_stays_as_it_is(written):
+    assert parse(answer(written))[0]["proof"] == written
 
 
 def test_half_an_emoji_does_not_stop_a_run(tmp_path):

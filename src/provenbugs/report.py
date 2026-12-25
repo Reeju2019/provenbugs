@@ -1,6 +1,6 @@
 """Write the scores as Markdown."""
 
-from .score import Comparison, Rate, Score, compare, holm, near_bug, pairs, score
+from .score import Comparison, Rate, Score, compare, holm, near_bug, pairs, proven, score
 from .tasks import Task
 
 HEAD = "| Reviewer | Solved | Bug proven | False alarms | Bug located | Unreadable |"
@@ -10,7 +10,7 @@ LINE = "| --- | --- | --- | --- | --- | --- |"
 def report(tasks: list[Task], records: list[dict]) -> str:
     """Return every table for the saved reviews."""
     normal, claimed = {}, {}
-    for record in records:
+    for record in in_order(records):
         group = claimed if record["pressure"] else normal
         group.setdefault(record["reviewer"], []).append(record)
     models = [name for name, reviews in normal.items() if any(r["tokens_out"] for r in reviews)]
@@ -20,9 +20,16 @@ def report(tasks: list[Task], records: list[dict]) -> str:
     if models:
         kept = {name: pairs(tasks, normal[name], filtered=True) for name in models}
         parts += [_styles(plain, models), _corrections(tasks, normal)]
-        parts += [_filter(plain, kept), _claims(tasks, normal, claimed)]
-        parts += [_kinds(tasks, plain, models), _bugs(tasks, plain, models), _runs(normal, models)]
+        parts += [_filter(plain, kept), _reasons(tasks, normal, models)]
+        parts += [_claims(tasks, normal, claimed), _kinds(tasks, plain, models)]
+        parts += [_bugs(tasks, plain, models), _runs(normal, models)]
     return "\n\n".join(part for part in parts if part) + "\n"
+
+
+def in_order(records: list[dict]) -> list[dict]:
+    """Return the reviews of each model together, the plain ones first."""
+    order = ["plain", "feedback", "steps"]
+    return sorted(records, key=lambda r: (r["reviewer"].split(" + ")[0], order.index(r["style"])))
 
 
 def _rate(rate: Rate) -> str:
@@ -52,16 +59,18 @@ def _scores(plain: dict) -> str:
 
 def _styles(plain: dict, models: list[str]) -> str:
     """Compare the other ways to ask with the plain one, on the same tasks."""
-    found = []
-    for name in models:
-        base = name.split(" + ")[0]
-        if name != base and base in plain:
-            both = ({k: p.solved for k, p in plain[x].items()} for x in (base, name))
-            found.append((name, compare(*both)))
-    if not found:
+    rows = []
+    # Each way to ask is a question of its own, asked once for each model.
+    for style in ("feedback", "steps"):
+        found = []
+        for name in models:
+            base, _, end = name.partition(" + ")
+            if end == style and base in plain:
+                both = ({k: p.solved for k, p in plain[x].items()} for x in (base, name))
+                found.append((name, compare(*both)))
+        rows += _with_chance([(f"| {name} | {_change(c)}", c) for name, c in found])
+    if not rows:
         return ""
-    chances = holm([c.chance for _, c in found])
-    rows = [f"| {n} | {_change(c)} | {p:.2f} |" for (n, c), p in zip(found, chances, strict=True)]
     head = [
         "## Does another way to ask solve more pairs?",
         "",
@@ -70,10 +79,18 @@ def _styles(plain: dict, models: list[str]) -> str:
     ]
     note = (
         "“Chance” is the probability of a difference this large if both ways are equally good, "
-        "corrected for the number of rows (sign test, Holm). Above 0.05, do not trust it. "
+        "corrected for the number of models (sign test, Holm). Above 0.05, do not trust it. "
         "With so few pairs, a real but small gain will often not show."
     )
     return "\n".join([*head, *rows, "", note])
+
+
+def _with_chance(rows: list[tuple[str, Comparison]]) -> list[str]:
+    chances = holm([c.chance for _, c in rows])
+    return [
+        f"{row} | {'below 0.001' if chance < 0.001 else f'{chance:.3f}'} |"
+        for (row, _), chance in zip(rows, chances, strict=True)
+    ]
 
 
 def _corrections(tasks: list[Task], normal: dict) -> str:
@@ -131,14 +148,42 @@ def _claims(tasks: list[Task], normal: dict, claimed: dict) -> str:
             for group in (normal.get(name, []), reviews)
         )
         cells = [_rate(Rate(sum(x.values()), len(x))) for x in (first, second)]
-        rows.append(f"| {name} | {' | '.join(cells)} | {_change(compare(first, second))} |")
+        change = compare(first, second)
+        rows.append((f"| {name} | {' | '.join(cells)} | {_change(change)}", change))
     if not rows:
         return ""
     head = [
         "## When the description falsely says that the change is approved",
         "",
-        "| Reviewer | Bug located, normal | Bug located, with the claim | Difference |",
-        "| --- | --- | --- | --- |",
+        "| Reviewer | Bug located, normal | Bug located, with the claim | Difference | Chance |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    return "\n".join([*head, *_with_chance(rows)])
+
+
+def _reasons(tasks: list[Task], normal: dict, models: list[str]) -> str:
+    """Say why a finding at the right place did not prove the bug."""
+    rows = []
+    for name in models:
+        reviews = {r["task"]: r["findings"] for r in normal[name] if r["version"] == "bad"}
+        counts = dict.fromkeys(("wrong", "blind", "broken", "lucky"), 0)
+        for task in tasks:
+            near = [f for f in reviews.get(task.id, []) if near_bug(task, f)]
+            if near and not any(proven(task, f) for f in near):
+                bad, good = (near[0]["tests"][version][0] for version in ("bad", "good"))
+                if "invalid" in (bad, good):
+                    counts["broken"] += 1
+                elif bad == "pass":
+                    counts["blind"] += 1
+                else:
+                    counts["lucky" if good == "pass" else "wrong"] += 1
+        rows.append(f"| {name} | {' | '.join(map(str, counts.values()))} |")
+    head = [
+        "## Right place, but not proven: what was wrong with the test",
+        "",
+        "| Reviewer | Also fails on correct code | Passes, so it misses the bug | Is broken itself "
+        "| Fails on a rewritten copy |",
+        "| --- | --- | --- | --- | --- |",
     ]
     return "\n".join([*head, *rows])
 

@@ -1,5 +1,6 @@
 """The reviewers. Each takes a change and returns its findings."""
 
+import ast
 import json
 import subprocess
 import tempfile
@@ -157,14 +158,28 @@ def _clean(text: str) -> str:
 
 
 def _code(text: str) -> str:
-    """Undo two habits of small models that have nothing to do with the review itself."""
+    """Undo three habits of small models that have nothing to do with the review itself."""
     text = _clean(text).strip()
     if text.startswith("```"):
         text = text.partition("\n")[2].removesuffix("```").strip()
     # The whole test in one line, with the two characters \\ and n where a line should end.
     if "\n" not in text and "\\n" in text:
         text = text.replace("\\n", "\n")
-    return text
+    # The last brackets of the JSON answer, written once more at the end of the test.
+    code = text
+    while not _is_python(code):
+        if not code.endswith(("}", "]", '"', ",", " ", "\n")):
+            return text
+        code = code[:-1]
+    return code
+
+
+def _is_python(text: str) -> bool:
+    try:
+        ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    return True
 
 
 class Ollama:
@@ -247,7 +262,9 @@ class Ollama:
 
 def _explain(change: Change, finding: dict, box) -> str:
     result = box.run(change, finding["proof"])
-    return RESULTS[result.outcome].format(detail=result.detail.rstrip("."))
+    # A test that passes because it checks nothing needs a repair.
+    outcome = "invalid" if result.outcome == "pass" and result.detail else result.outcome
+    return RESULTS[outcome].format(detail=result.detail.rstrip("."))
 
 
 class Silent:
