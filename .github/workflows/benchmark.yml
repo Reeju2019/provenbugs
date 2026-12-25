@@ -10,7 +10,6 @@ on:
       tasks:
         description: Use only the first N tasks (a small number for a quick try)
         default: "99"
-
       styles:
         description: Ways to ask, as a JSON list
         default: '["plain", "steps", "feedback"]'
@@ -65,6 +64,13 @@ jobs:
         run: cat "results/$NAME.jsonl"; tail -n 20 ollama.log
       - name: Show the scores
         run: provenbugs --only "$TASKS" report "results/$NAME.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Review a change in a repository
+        if: matrix.style == 'feedback'
+        run: |
+          bash .github/demo.sh /tmp/demo
+          # 1 means that there are findings.
+          provenbugs review "ollama:$MODEL" --repo /tmp/demo | tee -a "$GITHUB_STEP_SUMMARY"
+          test "${PIPESTATUS[0]}" -le 1
       - uses: actions/upload-artifact@v5
         if: always()
         with:

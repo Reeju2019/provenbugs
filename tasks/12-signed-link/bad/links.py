@@ -16,8 +16,8 @@ def create(key, email, role):
 def read(key, link):
     """Return (email, role), or None if the link was changed."""
     invitation, _, signature = link.rpartition("|")
-    email, _, role = invitation.rpartition("|")
-    return (email, role) if _same(signature, _sign(key, email)) else None
+    email, found, role = invitation.rpartition("|")
+    return (email, role) if found and _same(signature, _sign(key, email)) else None
 
 
 def _same(first, second):

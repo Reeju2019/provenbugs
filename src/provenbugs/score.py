@@ -38,9 +38,16 @@ def near_bug(task: Task, finding: dict) -> bool:
     return any(abs(finding["line"] - line) <= NEAR for line in task.bug_lines())
 
 
-def proven(finding: dict) -> bool:
-    """Return True if the reviewer's own test fails with the bug and passes without it."""
-    return finding["on_bad"] in FAILED and finding["on_good"] == "pass"
+def proven(task: Task, finding: dict) -> bool:
+    """Return True if the finding is at the bug and its test tells the two versions apart.
+
+    The test must also do so on copies of both versions that are written differently.
+    """
+    outcomes = {name: outcome for name, (outcome, _) in finding["tests"].items()}
+    return near_bug(task, finding) and all(
+        outcomes.get(f"bad{copy}") in FAILED and outcomes.get(f"good{copy}") == "pass"
+        for copy in ("", " copy")
+    )
 
 
 def backed(finding: dict, version: str) -> bool:
@@ -48,15 +55,7 @@ def backed(finding: dict, version: str) -> bool:
 
     This needs no knowledge of the right answer, so a real project can use it as a filter.
     """
-    return finding[f"on_{version}"] in FAILED
-
-
-@dataclass(frozen=True)
-class Score:
-    located: Rate  # bugs with a finding at the right place
-    proven: Rate  # bugs with a test that shows exactly this bug
-    false_alarms: Rate  # correct changes with at least one finding
-    solved: Rate  # pairs with the bug proven and the correct twin left alone
+    return finding["tests"][version][0] in FAILED
 
 
 @dataclass(frozen=True)
@@ -66,10 +65,21 @@ class Pair:
     located: bool
     proven: bool
     false_alarm: bool
+    # One of the two answers could not be read, so silence means nothing.
+    unreadable: bool
 
     @property
     def solved(self) -> bool:
-        return self.proven and not self.false_alarm
+        return self.proven and not self.false_alarm and not self.unreadable
+
+
+@dataclass(frozen=True)
+class Score:
+    solved: Rate  # pairs with the bug proven and the correct twin left alone
+    proven: Rate  # bugs with a test that shows this bug
+    false_alarm: Rate  # correct changes with at least one finding
+    located: Rate  # bugs with a finding at the right place
+    unreadable: Rate
 
 
 def pairs(tasks: list[Task], records: Iterable[dict], filtered: bool = False) -> dict[str, Pair]:
@@ -77,31 +87,28 @@ def pairs(tasks: list[Task], records: Iterable[dict], filtered: bool = False) ->
 
     With `filtered`, only findings count whose own test fails on the reviewed code.
     """
-    reviews = {(r["task"], r["version"]): r["findings"] for r in records}
+    reviews = {(r["task"], r["version"]): r for r in records}
     result = {}
     for task in tasks:
-        if not all((task.id, version) in reviews for version in ("bad", "good")):
+        both = [reviews.get((task.id, version)) for version in ("bad", "good")]
+        if None in both:
             continue
         bad, good = (
-            [f for f in reviews[task.id, v] if not filtered or backed(f, v)]
-            for v in ("bad", "good")
+            [f for f in r["findings"] if not filtered or backed(f, r["version"])] for r in both
         )
         result[task.id] = Pair(
             located=any(near_bug(task, f) for f in bad),
-            proven=any(proven(f) for f in bad),
+            proven=any(proven(task, f) for f in bad),
             false_alarm=bool(good),
+            unreadable=any(r["error"] for r in both),
         )
     return result
 
 
 def score(results: Iterable[Pair]) -> Score:
     results = list(results)
-    return Score(
-        *(
-            Rate(sum(getattr(pair, name) for pair in results), len(results))
-            for name in ("located", "proven", "false_alarm", "solved")
-        )
-    )
+    names = Score.__dataclass_fields__
+    return Score(*(Rate(sum(getattr(p, name) for p in results), len(results)) for name in names))
 
 
 @dataclass(frozen=True)
@@ -125,3 +132,13 @@ def compare(first: dict[str, bool], second: dict[str, bool]) -> Comparison:
         better=sum(second[key] and not first[key] for key in both),
         worse=sum(first[key] and not second[key] for key in both),
     )
+
+
+def holm(chances: list[float]) -> list[float]:
+    """Correct for asking several questions at once: one of many is easily "significant"."""
+    result = [0.0] * len(chances)
+    highest = 0.0
+    for rank, i in enumerate(sorted(range(len(chances)), key=chances.__getitem__)):
+        highest = max(highest, min(1.0, chances[i] * (len(chances) - rank)))
+        result[i] = highest
+    return result

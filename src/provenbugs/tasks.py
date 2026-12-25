@@ -3,7 +3,7 @@
 import tomllib
 from dataclasses import dataclass
 from difflib import SequenceMatcher, unified_diff
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 VERSIONS = ("bad", "good")
 
@@ -17,18 +17,20 @@ class Change:
     file: str
     before: str
     after: str
-    # Every file that a test may import, by its path. It includes the changed one.
-    files: dict[str, str]
+    # Every file that a test may need, by its path. It includes the changed one.
+    files: dict[str, bytes]
+    # The folder from which Python imports, such as "src".
+    root: str = "."
 
     @property
     def module(self) -> str:
         """Return the name for `import`, such as shop.price for src/shop/price.py."""
-        path = self.file.removeprefix("src/").removesuffix(".py").removesuffix("/__init__")
-        return path.replace("/", ".")
+        path = PurePosixPath(self.file).relative_to(self.root).with_suffix("")
+        return ".".join(path.parts[:-1] if path.name == "__init__" else path.parts)
 
     @property
     def diff(self) -> str:
-        old, new = self.before.splitlines(), self.after.splitlines()
+        old, new = _lines(self.before), _lines(self.after)
         return "\n".join(unified_diff(old, new, f"a/{self.file}", f"b/{self.file}", lineterm=""))
 
     @property
@@ -54,23 +56,32 @@ class Task:
 
     def change(self, version: str) -> Change:
         after = {"good": self.good, "bad": self.bad}[version]
-        files = {self.file: after}
+        files = {self.file: after.encode()}
         return Change(self.title, self.description, self.file, self.before, after, files)
 
     def bug_lines(self) -> set[int]:
         """Return the lines of the bad version that differ from the correct one."""
-        return _new_lines(self.good, self.bad)
+        lines = _new_lines(self.good, self.bad)
+        code = _lines(self.bad)
+        # An empty line, or an import that is missing or different, is never the bug itself.
+        return {n for n in lines if code[n - 1] and not code[n - 1].startswith(("import", "from"))}
+
+
+def _lines(text: str) -> list[str]:
+    # str.splitlines also splits at form feeds, which editors and git do not count as lines.
+    return text.removesuffix("\n").split("\n")
 
 
 def _new_lines(old: str, new: str) -> set[int]:
-    lines = set()
-    for tag, _, _, start, end in SequenceMatcher(
-        None, old.splitlines(), new.splitlines(), autojunk=False
-    ).get_opcodes():
-        if tag != "equal":
-            # A pure deletion has no line of its own, so the line after it stands for it.
-            lines.update(range(start + 1, max(end, start + 1) + 1))
-    return lines
+    old, new = _lines(old), _lines(new)
+    found = set()
+    for tag, _, _, start, end in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag == "delete":
+            # A deletion has no line of its own, so the line after it, or the last one, stands in.
+            found.add(min(start + 1, len(new)))
+        elif tag != "equal":
+            found.update(range(start + 1, end + 1))
+    return found
 
 
 def load(folder: Path) -> list[Task]:

@@ -3,4 +3,4 @@ description = "Parcels up to and including 2 kg cost 4 euros, up to 5 kg 6 euros
 file = "parcels.py"
 category = "boundary"
 needs = "change"
-bug = "A parcel of exactly 2 kg costs as much as one of 5 kg."
+bug = "A parcel with exactly the weight of a limit gets the price of the next heavier group."

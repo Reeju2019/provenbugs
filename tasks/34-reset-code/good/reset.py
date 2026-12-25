@@ -2,7 +2,7 @@
 
 
 class Accounts:
-    """Passwords are stored elsewhere, `store(user, password)` saves one."""
+    """Passwords are stored elsewhere. `store(user, password)` saves one and never fails."""
 
     def __init__(self, store):
         self.store = store

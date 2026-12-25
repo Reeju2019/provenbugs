@@ -1,5 +1,5 @@
 title = "Find members by name"
-description = "The search box finds a member by the full name, however it is written."
+description = "The search box finds a member by the full name. Capital letters do not matter."
 file = "members.py"
 category = "logic"
 needs = "file"

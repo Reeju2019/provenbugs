@@ -1,4 +1,4 @@
-"""List packages for the download page. A version looks like "1.10.2"."""
+"""List packages for the download page. A version is numbers with dots, such as "1.10.2"."""
 
 
 def listing(packages):

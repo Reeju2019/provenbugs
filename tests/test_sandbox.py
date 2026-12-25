@@ -2,10 +2,12 @@ import shutil
 import subprocess
 
 import pytest
+from helpers import project
 
-from provenbugs.sandbox import Docker, Process
+from provenbugs import sandbox
+from provenbugs.sandbox import Docker, Process, SandboxError
 
-FILES = {"half.py": "def half(n):\n    return 10 / n\n"}
+HALF = project({"half.py": "def half(n):\n    return 10 / n\n"})
 
 
 def has_docker():
@@ -29,30 +31,71 @@ def box(request):
     [
         ("from half import half\nassert half(5) == 2", "pass"),
         ("from half import half\nassert half(5) == 3", "assert"),
-        ("from half import half\nhalf(0)", "crash"),
-        ("from half import missing", "invalid"),
+        ("from half import half\ndef test_half():\n    assert half(5) == 2", "pass"),
+        ("from half import half\ndef test_half():\n    assert half(5) == 3", "assert"),
+        (
+            "import pytest\nfrom half import half\n"
+            "@pytest.mark.parametrize('n', [5, 10])\ndef test_half(n):\n    assert half(n) == 2",
+            "assert",
+        ),
+        (
+            "import pytest\nfrom half import half\ndef test_zero():\n"
+            "    with pytest.raises(ZeroDivisionError):\n        half(0)",
+            "pass",
+        ),
+        (
+            "import pytest\nfrom half import half\ndef test_five():\n"
+            "    with pytest.raises(ZeroDivisionError):\n        half(5)",
+            "assert",
+        ),
+        (
+            "import unittest\nfrom half import half\nclass TestHalf(unittest.TestCase):\n"
+            "    def test_half(self):\n        self.assertEqual(half(5), 3)",
+            "assert",
+        ),
+        ("from half import half\nhalf(0)\nassert True", "crash"),
+        ("from half import missing\nassert missing", "invalid"),
+        ("from half import half\ndef test_half(fixture):\n    assert half(5) == 3", "invalid"),
         ("this is not Python", "invalid"),
+        ("from half import half\nhalf(5)", "invalid"),
         ("raise SystemExit", "invalid"),
-        ("import os; os._exit(0)", "invalid"),
         ("print('pass')\nassert False", "assert"),
     ],
 )
 def test_outcomes(box, test, expected):
-    assert box.run(FILES, test).outcome == expected
+    assert box.run(HALF, test).outcome == expected
 
 
 def test_a_failure_says_what_the_values_were(box):
-    test = "from half import half\nassert half(4) == 3"
-    detail = box.run(FILES, test).detail
-    assert detail == "half(4) == 3: left side was 2.5, right side was 3"
-    assert "ZeroDivisionError" in box.run(FILES, "from half import half\nhalf(0)").detail
-    test = "from half import half\nassert not half(4), 'too much'"
-    assert box.run(FILES, test).detail == "too much"
+    detail = box.run(HALF, "from half import half\nassert half(4) == 3").detail
+    assert "2.5 == 3" in detail
+    assert "ZeroDivisionError" in box.run(HALF, "from half import half\nassert half(0)").detail
 
 
-def test_a_test_that_never_ends(box, monkeypatch):
-    monkeypatch.setattr("provenbugs.sandbox.SECONDS", 3)
-    assert box.run(FILES, "while True: pass").outcome == "timeout"
+@pytest.mark.parametrize(
+    "attack",
+    [
+        # Stop everything, with the code that Docker uses for its own errors.
+        "import os; os._exit(125)\nassert 0",
+        "import os; os._exit(0)\nassert 0",
+        # Write a result of its own, or one that means nothing.
+        "import os, json\nprint(json.dumps({'result': ['pass', '']}), flush=True)\nos._exit(0)\n"
+        "assert 0",
+        "import os, sys\nopen(sys.argv[3], 'w').write('[\"great\", \"\", 1]')\nos._exit(0)\n"
+        "assert 0",
+        "import os, sys\nopen(sys.argv[3], 'wb').write(b'\\xff')\nos._exit(0)\nassert 0",
+    ],
+)
+def test_a_test_cannot_stop_or_confuse_the_run(box, attack):
+    assert box.run(HALF, attack).outcome == "invalid"
+
+
+def test_endless_output_is_harmless(box, monkeypatch):
+    monkeypatch.setattr(sandbox, "SECONDS", 3)
+    # In Docker the disk is full before the time is over.
+    endless = "while True: print('x' * 9999)\nassert 0"
+    assert box.run(HALF, endless).outcome in ("timeout", "invalid")
+    assert box.run(HALF, "assert 0, 'x' * 10**7").outcome == "assert"
 
 
 @pytest.mark.parametrize(
@@ -68,14 +111,27 @@ def test_docker_keeps_code_in(attack):
     if not has_docker():
         pytest.skip("Docker is not running")
     # "pass" would mean that the attack worked.
-    assert Docker().run(FILES, attack).outcome == "invalid"
+    assert Docker().run(HALF, attack + "\nassert True").outcome == "invalid"
+
+
+def test_an_image_without_python_is_an_error():
+    if not has_docker():
+        pytest.skip("Docker is not running")
+    with pytest.raises(SandboxError):
+        Docker("no.such/image")
 
 
 def test_files_can_import_each_other(box):
-    files = {
-        "src/shop/__init__.py": "",
-        "src/shop/tax.py": "TAX = 19\n",
-        "src/shop/price.py": "from .tax import TAX\n\n\ndef tax(n):\n    return n / 0 * TAX\n",
-    }
-    result = box.run(files, "from shop.price import tax\ntax(1)")
+    change = project(
+        {
+            "src/shop/__init__.py": "",
+            "src/shop/tax.py": "from pathlib import Path\n\n"
+            "TAX = int(Path(__file__).with_name('tax.txt').read_text())\n",
+            "src/shop/tax.txt": "19",
+            "src/shop/price.py": "from .tax import TAX\n\n\ndef tax(n):\n    return n / 0 * TAX\n",
+        },
+        "src",
+    )
+    assert change.module == "shop.price"
+    result = box.run(change, "from shop.price import tax\nassert tax(1)")
     assert result == ("crash", "ZeroDivisionError: division by zero")

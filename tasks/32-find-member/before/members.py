@@ -9,4 +9,4 @@ class Members:
 
     def add(self, name, email):
         """Add a member. "ADA " and "ada" are the same person."""
-        self.emails[name.strip().lower()] = email
+        self.emails[name.strip().casefold()] = email

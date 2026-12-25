@@ -1,5 +1,5 @@
-title = "Fill empty fields with defaults"
-description = "Fields that the visitor leaves out get the default value."
+title = "Use defaults for missing fields"
+description = "Fields that are missing in the request get the default value."
 file = "forms.py"
 category = "state"
 needs = "file"

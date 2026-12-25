@@ -9,10 +9,10 @@ description = "A small benchmark for AI code reviewers in which every bug is pro
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = []
+dependencies = ["pytest>=8"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff==0.14.0"]
+dev = ["ruff==0.14.0"]
 
 [project.scripts]
 provenbugs = "provenbugs.cli:main"
@@ -21,7 +21,7 @@ provenbugs = "provenbugs.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-provenbugs = ["site.html"]
+provenbugs = ["site.html", "Dockerfile"]
 
 [tool.ruff]
 line-length = 100

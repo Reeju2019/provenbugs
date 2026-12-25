@@ -3,7 +3,7 @@
 import json
 from importlib.resources import files
 
-from .score import near_bug, pairs, proven, score
+from .score import Rate, near_bug, pairs, proven, score
 from .tasks import Task
 
 
@@ -17,7 +17,7 @@ def site(tasks: list[Task], records: list[dict]) -> str:
     if not groups:
         raise ValueError("no answers of a model in these files")
     reviewers = [_reviewer(tasks, name, reviews) for name, reviews in groups.items()]
-    best = max(range(len(reviewers)), key=lambda i: reviewers[i]["solved"])
+    best = max(range(len(reviewers)), key=lambda i: reviewers[i]["solved"][0])
     data = {
         "intro": _intro(reviewers[best]),
         "best": best,
@@ -32,10 +32,10 @@ def site(tasks: list[Task], records: list[dict]) -> str:
 
 def _intro(best: dict) -> str:
     return (
-        f"{best['name']} did best of all the open models tested here. It pointed at"
-        f" {best['located']} of {best['total']} bugs, but could prove only {best['proven']} of them"
-        f" with a test. It also complained about {best['alarm']} of the {best['total']} correct"
-        " versions."
+        f"Of the open models tested here, {best['name']} solved the most pairs:"
+        f" {best['solved'][0]} of {best['total']}. It pointed at {best['located'][0]} bugs, but"
+        f" could prove only {best['proven'][0]} with a test of its own, and it complained about"
+        f" {best['alarm'][0]} correct versions."
     )
 
 
@@ -55,9 +55,10 @@ def _reviewer(tasks: list[Task], name: str, records: list[dict]) -> dict:
         shown[task.id] = {
             version: {
                 "mark": mark,
-                "answers": reviews[task.id, version].get("answers", []),
+                "error": reviews[task.id, version]["error"],
+                "answers": reviews[task.id, version]["answers"],
                 "findings": [
-                    f | {"near": near_bug(task, f), "proven": proven(f)}
+                    f | {"near": near_bug(task, f), "proven": proven(task, f)}
                     for f in reviews[task.id, version]["findings"]
                 ],
             }
@@ -66,12 +67,17 @@ def _reviewer(tasks: list[Task], name: str, records: list[dict]) -> dict:
     return {
         "name": name,
         "total": len(results),
-        "located": total.located.hits,
-        "proven": total.proven.hits,
-        "alarm": total.false_alarms.hits,
-        "solved": total.solved.hits,
+        "solved": _bar(total.solved),
+        "proven": _bar(total.proven),
+        "alarm": _bar(total.false_alarm),
+        "located": _bar(total.located),
         "results": shown,
     }
+
+
+def _bar(rate: Rate) -> list[float]:
+    """Return the hits, and the range of the true share for the page to draw."""
+    return [rate.hits, *(round(x, 3) for x in rate.interval)]
 
 
 def _task(task: Task) -> dict:
@@ -85,5 +91,5 @@ def _lines(task: Task, version: str) -> list[tuple[str, str]]:
     wrong = task.bug_lines() if version == "bad" else set()
     return [
         ("bug" if n in wrong else "add" if n in change.added_lines else "", f"{n:2}  {line}")
-        for n, line in enumerate(change.after.splitlines(), 1)
+        for n, line in enumerate(change.after.removesuffix("\n").split("\n"), 1)
     ]

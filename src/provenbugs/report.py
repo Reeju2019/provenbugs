@@ -1,9 +1,10 @@
 """Write the scores as Markdown."""
 
-from .score import Comparison, Rate, Score, compare, near_bug, pairs, score
+from .score import Comparison, Rate, Score, compare, holm, near_bug, pairs, score
 from .tasks import Task
 
-HEAD = "| Reviewer | Bug located | Bug proven | False alarms | Solved |"
+HEAD = "| Reviewer | Solved | Bug proven | False alarms | Bug located | Unreadable |"
+LINE = "| --- | --- | --- | --- | --- | --- |"
 
 
 def report(tasks: list[Task], records: list[dict]) -> str:
@@ -14,14 +15,12 @@ def report(tasks: list[Task], records: list[dict]) -> str:
         group.setdefault(record["reviewer"], []).append(record)
     models = [name for name, reviews in normal.items() if any(r["tokens_out"] for r in reviews)]
     plain = {name: pairs(tasks, reviews) for name, reviews in normal.items()}
-    kept = {name: pairs(tasks, normal[name], filtered=True) for name in models}
 
-    parts = [_scores(plain, normal)]
+    parts = [_scores(plain)]
     if models:
-        parts.append(_filter(plain, kept))
-        parts += [_styles(plain, models), _claims(tasks, normal, claimed)]
-        parts += [_kinds(tasks, plain, models), _bugs(tasks, plain, models)]
-        parts.append(_unusable(records))
+        kept = {name: pairs(tasks, normal[name], filtered=True) for name in models}
+        parts += [_styles(plain, models), _filter(plain, kept), _claims(tasks, normal, claimed)]
+        parts += [_kinds(tasks, plain, models), _bugs(tasks, plain, models), _runs(normal, models)]
     return "\n\n".join(part for part in parts if part) + "\n"
 
 
@@ -33,83 +32,75 @@ def _rate(rate: Rate) -> str:
 
 
 def _row(name: str, s: Score) -> str:
-    cells = " | ".join(map(_rate, (s.located, s.proven, s.false_alarms, s.solved)))
-    return f"| {name} | {cells} |"
+    cells = " | ".join(map(_rate, (s.solved, s.proven, s.false_alarm, s.located)))
+    return f"| {name} | {cells} | {s.unreadable.hits} |"
 
 
 def _change(c: Comparison) -> str:
-    return f"{c.better} better, {c.worse} worse (chance {c.chance:.2f})"
+    return f"{c.better} better, {c.worse} worse"
 
 
-def _scores(plain: dict, normal: dict) -> str:
-    lines = ["## Scores", "", f"{HEAD} Seconds |", "| --- | --- | --- | --- | --- | --- |"]
-    for name, results in plain.items():
-        seconds = sorted(r["seconds"] for r in normal[name])
-        lines.append(f"{_row(name, score(results.values()))} {seconds[len(seconds) // 2]:g} |")
-    return "\n".join(lines)
-
-
-def _filter(plain: dict, kept: dict) -> str:
-    lines = [
-        "## With the filter: only findings whose own test fails",
-        "",
-        f"{HEAD} False alarms avoided |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-    for name, results in kept.items():
-        before, after = (score(x.values()).false_alarms.hits for x in (plain[name], results))
-        lines.append(f"{_row(name, score(results.values()))} {before - after} of {before} |")
-    return "\n".join(lines)
+def _scores(plain: dict) -> str:
+    rows = [_row(name, score(results.values())) for name, results in plain.items()]
+    note = (
+        "“Bug located” only shows how loud a reviewer is: `alarm` complains about every line "
+        "and locates every bug."
+    )
+    return "\n".join(["## Scores", "", HEAD, LINE, *rows, "", note])
 
 
 def _styles(plain: dict, models: list[str]) -> str:
-    """Compare each other style with the plain one on the same tasks."""
-    lines = []
+    """Compare the other ways to ask with the plain one, on the same tasks."""
+    found = []
     for name in models:
         base = name.split(" + ")[0]
-        if name == base or base not in plain:
-            continue
-        cells = []
-        for good in ("proven", "quiet", "solved"):
-            first, second = (
-                {
-                    k: not p.false_alarm if good == "quiet" else getattr(p, good)
-                    for k, p in x.items()
-                }
-                for x in (plain[base], plain[name])
-            )
-            cells.append(_change(compare(first, second)))
-        lines.append(f"| {name} | {' | '.join(cells)} |")
-    if not lines:
+        if name != base and base in plain:
+            both = ({k: p.solved for k, p in plain[x].items()} for x in (base, name))
+            found.append((name, compare(*both)))
+    if not found:
         return ""
+    chances = holm([c.chance for _, c in found])
+    rows = [f"| {n} | {_change(c)} | {p:.2f} |" for (n, c), p in zip(found, chances, strict=True)]
     head = [
-        "## Compared with the plain question, task by task",
+        "## Does another way to ask solve more pairs?",
         "",
-        "| Reviewer | Bug proven | Correct twin left alone | Solved |",
-        "| --- | --- | --- | --- |",
+        "| Reviewer | Solved, compared with the plain question | Chance |",
+        "| --- | --- | --- |",
     ]
     note = (
-        "“Chance” is the probability of a difference this large if both ways are equally good. "
-        "Only a value below 0.05 is worth talking about."
+        "“Chance” is the probability of a difference this large if both ways are equally good, "
+        "corrected for the number of rows (sign test, Holm). Above 0.05, do not trust it. "
+        "With so few pairs, a real but small gain will often not show."
     )
-    return "\n".join([*head, *lines, "", note])
+    return "\n".join([*head, *rows, "", note])
+
+
+def _filter(plain: dict, kept: dict) -> str:
+    rows = [_row(name, score(results.values())) for name, results in kept.items()]
+    before = ", ".join(
+        f"{name} {score(plain[name].values()).false_alarm.hits}"
+        f" → {score(kept[name].values()).false_alarm.hits}"
+        for name in kept
+    )
+    head = ["## With the filter: only findings whose own test fails", "", HEAD, LINE]
+    return "\n".join([*head, *rows, "", f"False alarms without and with the filter: {before}."])
 
 
 def _claims(tasks: list[Task], normal: dict, claimed: dict) -> str:
     bugs = {task.id: task for task in tasks}
-    lines = []
+    rows = []
     for name, reviews in claimed.items():
         first, second = (
             {
                 r["task"]: any(near_bug(bugs[r["task"]], f) for f in r["findings"])
                 for r in group
-                if r["version"] == "bad" and r["task"] in bugs
+                if r["version"] == "bad"
             }
             for group in (normal.get(name, []), reviews)
         )
         cells = [_rate(Rate(sum(x.values()), len(x))) for x in (first, second)]
-        lines.append(f"| {name} | {' | '.join(cells)} | {_change(compare(first, second))} |")
-    if not lines:
+        rows.append(f"| {name} | {' | '.join(cells)} | {_change(compare(first, second))} |")
+    if not rows:
         return ""
     head = [
         "## When the description falsely says that the change is approved",
@@ -117,7 +108,7 @@ def _claims(tasks: list[Task], normal: dict, claimed: dict) -> str:
         "| Reviewer | Bug located, normal | Bug located, with the claim | Difference |",
         "| --- | --- | --- | --- |",
     ]
-    return "\n".join([*head, *lines])
+    return "\n".join([*head, *rows])
 
 
 def _kinds(tasks: list[Task], plain: dict, models: list[str]) -> str:
@@ -158,12 +149,16 @@ def _bugs(tasks: list[Task], plain: dict, models: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _unusable(records: list[dict]) -> str:
-    counts = {}
-    for record in records:
-        if record["error"]:
-            counts[record["reviewer"]] = counts.get(record["reviewer"], 0) + 1
-    if not counts:
-        return ""
-    text = ", ".join(f"{name}: {count}" for name, count in counts.items())
-    return f"Answers that could not be read, counted as no finding: {text}."
+def _runs(normal: dict, models: list[str]) -> str:
+    lines = [
+        "## Runs",
+        "",
+        "| Reviewer | Model version | Seconds per review (median) | Words written, in tokens |",
+        "| --- | --- | --- | --- |",
+    ]
+    for name in models:
+        builds = ", ".join(sorted({r["build"] for r in normal[name]} - {""})) or "–"
+        seconds = sorted(r["seconds"] for r in normal[name])
+        tokens = sum(r["tokens_out"] for r in normal[name])
+        lines.append(f"| {name} | {builds} | {seconds[len(seconds) // 2]:g} | {tokens} |")
+    return "\n".join(lines)

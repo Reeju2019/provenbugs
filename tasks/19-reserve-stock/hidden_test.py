@@ -1,21 +1,27 @@
+import threading
+import time
+
 from stock import Stock
 
-
-class SlowLock:
-    """Another order takes the last item while this one waits for the lock."""
-
-    def __init__(self, stock):
-        self.stock = stock
-
-    def __enter__(self):
-        self.stock.left -= 1
-
-    def __exit__(self, *error):
-        return False
+left = [1]
 
 
-stock = Stock(2)
-assert stock.reserve()
-stock.lock = SlowLock(stock)
-assert not stock.reserve()
-assert stock.left == 0
+def load():
+    number = left[0]
+    time.sleep(0.05)
+    return number
+
+
+def save(number):
+    left[0] = number
+
+
+stock = Stock(load, save)
+results = []
+threads = [threading.Thread(target=lambda: results.append(stock.reserve())) for _ in range(5)]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
+assert sorted(results) == [False] * 4 + [True]
+assert left == [0]

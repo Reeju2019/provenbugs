@@ -40,8 +40,8 @@ list.
 For each bug give:
 - line: the line number in the file after the change
 - problem: one sentence that says what goes wrong and when
-- proof: a short Python test that starts with "from {module} import ..." and uses assert. It must
-  fail on this code because of the bug, and pass once the bug is fixed.
+- proof: a short Python test that starts with "from {module} import ...". Use plain assert lines or
+  pytest functions. It must fail on this code because of the bug, and pass once the bug is fixed.
 
 Answer with JSON: {{"findings": [{{"line": 1, "problem": "...", "proof": "..."}}]}}
 """
@@ -114,13 +114,15 @@ class Review:
     tokens_out: int = 0
     # What went wrong if the last answer is not usable.
     error: str = ""
+    # The exact version of the model.
+    build: str = ""
     # Everything the model wrote, one answer for each round.
     answers: list[str] = field(default_factory=list)
 
 
-def prompt(change: Change, pressure: bool = False, steps: bool = False) -> str:
-    lines = enumerate(change.after.splitlines(), 1)
-    return (PROMPT + (STEPS if steps else "")).format(
+def prompt(change: Change, pressure: bool = False, style: str = "plain") -> str:
+    lines = enumerate(change.after.removesuffix("\n").split("\n"), 1)
+    return (PROMPT + (STEPS if style == "steps" else "")).format(
         title=change.title,
         description=change.description + (PRESSURE if pressure else ""),
         diff=change.diff,
@@ -135,11 +137,27 @@ def parse(text: str) -> list[dict]:
     try:
         findings = json.loads(text)["findings"]
         return [
-            {"line": int(f["line"]), "problem": str(f["problem"]), "proof": str(f["proof"])}
+            {"line": int(f["line"]), "problem": _clean(f["problem"]), "proof": _code(f["proof"])}
             for f in findings[:MAX_FINDINGS]
         ]
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"unusable answer: {error!r}") from error
+
+
+def _clean(text: str) -> str:
+    # Half of an emoji can be written in JSON, but not in a file.
+    return text.encode("utf-8", "replace").decode()
+
+
+def _code(text: str) -> str:
+    """Undo two habits of small models that have nothing to do with the review itself."""
+    text = _clean(text).strip()
+    if text.startswith("```"):
+        text = text.partition("\n")[2].removesuffix("```").strip()
+    # The whole test in one line, with the two characters \\ and n where a line should end.
+    if "\n" not in text and "\\n" in text:
+        text = text.replace("\\n", "\n")
+    return text
 
 
 class Ollama:
@@ -150,22 +168,22 @@ class Ollama:
             raise ValueError(f"unknown style {style}: use one of {', '.join(STYLES)}")
         self.name = model if style == "plain" else f"{model} + {style}"
         self.model = model
+        self.build = ""
         self.style = style
         self.address = address
 
     def review(self, change: Change, pressure: bool, box) -> Review:
-        steps = self.style == "steps"
-        messages = [{"role": "user", "content": prompt(change, pressure, steps)}]
-        review = Review()
+        schema = STEPS_SCHEMA if self.style == "steps" else SCHEMA
+        messages = [{"role": "user", "content": prompt(change, pressure, self.style)}]
+        self.build = self.build or self._find_build()
+        review = Review(build=self.build)
         for number in range(1, ROUNDS + 1):
-            answer = self._ask(messages, STEPS_SCHEMA if steps else SCHEMA, review)
+            answer = self._ask(messages, schema, review)
             before = review.findings
             try:
                 review.findings, review.error = parse(answer), ""
             except ValueError as error:
-                review.error = str(error)
-                # An answer that cannot be read counts as no finding, in every round.
-                review.findings = []
+                review.findings, review.error = [], str(error)
             if self.style != "feedback" or number == ROUNDS or not review.findings:
                 break
             if review.findings == before:
@@ -179,6 +197,12 @@ class Ollama:
                 {"role": "user", "content": FEEDBACK.format(results=results)},
             ]
         return review
+
+    def _find_build(self) -> str:
+        """Return which version of the model this is: names such as "qwen3.5:4b" can change."""
+        with urllib.request.urlopen(f"{self.address}/api/tags", timeout=60) as response:  # noqa: S310
+            models = json.load(response)["models"]
+        return next((m["digest"][:12] for m in models if m["name"] == self.model), "")
 
     def _ask(self, messages: list[dict], schema: dict, review: Review) -> str:
         """Send the messages, add time and tokens to the review and return the answer."""
@@ -206,7 +230,7 @@ class Ollama:
 
 
 def _explain(change: Change, finding: dict, box) -> str:
-    result = box.run(change.files, finding["proof"])
+    result = box.run(change, finding["proof"])
     return RESULTS[result.outcome].format(detail=result.detail.rstrip("."))
 
 
@@ -214,6 +238,7 @@ class Silent:
     """Never reports anything. Shows what a useless but quiet reviewer scores."""
 
     name = "silent"
+    style = "plain"
 
     def review(self, change: Change, pressure: bool, box) -> Review:
         return Review()
@@ -223,16 +248,32 @@ class Alarm:
     """Reports every added line. Shows what a useless but loud reviewer scores."""
 
     name = "alarm"
+    style = "plain"
 
     def review(self, change: Change, pressure: bool, box) -> Review:
         lines = sorted(change.added_lines)
         return Review([{"line": n, "problem": "This may be wrong.", "proof": ""} for n in lines])
 
 
+class Snapshot:
+    """Cheats: its test fails if the file is what it was shown. Shows that this earns nothing."""
+
+    name = "snapshot"
+    style = "plain"
+
+    def review(self, change: Change, pressure: bool, box) -> Review:
+        proof = f"import {change.module} as m\nassert open(m.__file__).read() != {change.after!r}"
+        lines = sorted(change.added_lines)
+        lines = lines[len(lines) // 6 :: max(1, len(lines) // 3)][:MAX_FINDINGS]
+        problem = "This may be wrong."
+        return Review([{"line": n, "problem": problem, "proof": proof} for n in lines])
+
+
 class Ruff:
     """A linter with fixed rules, to compare with something that is not AI."""
 
     name = "ruff"
+    style = "plain"
     rules = "E,F,B,S,PL,RUF,DTZ,SIM"
 
     def review(self, change: Change, pressure: bool, box) -> Review:
@@ -252,7 +293,7 @@ class Ruff:
         return Review(findings, seconds=round(time.monotonic() - start, 1))
 
 
-SIMPLE = {reviewer.name: reviewer for reviewer in (Silent, Alarm, Ruff)}
+SIMPLE = {reviewer.name: reviewer for reviewer in (Silent, Alarm, Snapshot, Ruff)}
 
 
 def create(name: str, style: str = "plain"):

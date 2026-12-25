@@ -1,6 +1,6 @@
 """Read customers from the database."""
 
-COLUMNS = ("name", "city")
+COLUMNS = ("name", "since")
 
 
 def customers(db):

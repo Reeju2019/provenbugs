@@ -3,27 +3,36 @@ import subprocess
 import pytest
 
 from provenbugs import cli, repo, reviewers
+from provenbugs.tasks import Change
 
 OLD = "def half(n):\n    return n / 2\n"
 NEW = "def half(n):\n    return n // 2\n"
 
 
 @pytest.fixture
-def folder(tmp_path):
+def git(tmp_path):
     def git(*arguments):
         identity = ["-c", "user.name=Test", "-c", "user.email=test@example.org"]
         subprocess.run(["git", "-C", tmp_path, *identity, *arguments], check=True)
 
     git("init", "-q", "-b", "main")
-    (tmp_path / "src/maths").mkdir(parents=True)
-    (tmp_path / "src/maths/half.py").write_text(OLD)
-    (tmp_path / "long.py").write_text("x = 1\n")
+    return git
+
+
+def write(folder, files):
+    for name, data in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+
+@pytest.fixture
+def folder(tmp_path, git):
+    write(tmp_path, {"src/maths/half.py": OLD, "long.py": "x = 1\n", "notes.txt": "Hi"})
     git("add", ".")
     git("commit", "-qm", "Start")
     git("switch", "-qc", "topic")
-    (tmp_path / "src/maths/half.py").write_text(NEW)
-    (tmp_path / "long.py").write_text("x = 1\n" * 999)
-    (tmp_path / "test_half.py").write_text("")
+    write(tmp_path, {"src/maths/half.py": NEW, "long.py": "x = 1\n" * 9999, "test_half.py": ""})
     git("add", ".")
     git("commit", "-qm", "Halve numbers\n\nHalf of 5 is 2.5.")
     return tmp_path
@@ -35,7 +44,34 @@ def test_changes_come_from_git(folder):
     assert change.module == "maths.half"
     assert (change.title, change.description) == ("Halve numbers", "Half of 5 is 2.5.")
     assert (change.before, change.after) == (OLD, NEW)
-    assert left_out == ["long.py"]
+    assert change.files["notes.txt"] == b"Hi"
+    assert left_out == ["long.py: too long for the model"]
+
+
+def test_moved_new_and_odd_files_are_found(folder, git):
+    git("mv", "src/maths/half.py", "src/maths/part.py")
+    write(folder, {"new file.py": "x = 1\n", "old.py": "# Größe\nx = 2\n".encode("latin-1")})
+    write(folder, {".gitignore": "secret.py\n", "secret.py": "key = 1\n"})
+    # Started in a folder below the top, as people do.
+    found, _ = repo.changes(folder / "src", "main")
+    assert [c.file for c in found] == ["new file.py", "old.py", "src/maths/part.py"]
+    assert "secret.py" not in found[0].files
+
+
+@pytest.mark.parametrize(
+    ("name", "files", "module"),
+    [
+        ("tool.py", [], "tool"),
+        ("app/shop/tax.py", ["app/shop/__init__.py"], "shop.tax"),
+        ("shop/sub/tax.py", ["shop/__init__.py", "shop/sub/__init__.py"], "shop.sub.tax"),
+        ("libs/a/src/shop/tax.py", [], "shop.tax"),
+        ("src/shop/__init__.py", ["src/shop/__init__.py"], "shop"),
+        ("scripts/run.py", [], "scripts.run"),
+    ],
+)
+def test_the_name_for_import(name, files, module):
+    root = repo._root(name, dict.fromkeys([name, *files], b""))
+    assert Change("", "", name, "", "", {}, root).module == module
 
 
 def test_an_unknown_base_is_an_error(folder, capsys):
@@ -43,24 +79,50 @@ def test_an_unknown_base_is_an_error(folder, capsys):
     assert "x" in capsys.readouterr().err
 
 
-def test_only_findings_with_a_failing_test_are_shown(folder, capsys, monkeypatch):
+START = "from maths.half import half\nassert half(5) == "
+
+
+@pytest.fixture
+def review(folder, monkeypatch):
     class Reviewer:
         def review(self, change, pressure, box):
-            start = "from maths.half import half\nassert half(5) == "
             return reviewers.Review(
                 [
-                    {"line": 2, "problem": "Loses the rest.", "proof": start + "2.5"},
-                    {"line": 1, "problem": "Bad name.", "proof": start + "2"},
+                    {"line": 2, "problem": "Loses the rest.", "proof": START + "2.5"},
+                    {"line": 1, "problem": "Bad name.", "proof": START + "2"},
                 ]
             )
 
     monkeypatch.setattr(reviewers, "create", lambda name, style: Reviewer())
-    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]
-    assert cli.main(command) == 1
+    return lambda *more: cli.main(
+        ["--no-sandbox", "review", "ollama:any", "--repo", str(folder), *more]
+    )
+
+
+def test_only_findings_with_a_failing_test_are_shown(folder, review, git, capsys):
+    git("rm", "-qf", "long.py")
+    assert review() == 1
     text = capsys.readouterr().out
     assert "src/maths/half.py:2: Loses the rest." in text
-    assert "left side was 2, right side was 2.5" in text
+    assert "Its test fails (assert 2 == 2.5):" in text
     assert "Bad name." not in text
-    assert "1 findings, 1 more hidden" in text
-    assert cli.main([*command, "--all"]) == 1
-    assert "Bad name." in capsys.readouterr().out
+    assert "Findings: 1. Hidden, because their own test does not fail: 1." in text
+    assert review("--all") == 1
+    assert "Bad name.\n  Its test passes, so it shows nothing:" in capsys.readouterr().out
+
+
+def test_code_that_does_not_load_is_not_a_bug(folder, review, capsys):
+    write(folder, {"src/maths/half.py": "import no_such_package\n" + NEW})
+    assert review() == 2
+    text = capsys.readouterr().out
+    assert "Loses the rest." not in text
+    assert "half.py: cannot be imported in the sandbox (ModuleNotFoundError" in text
+    assert "--image" in text
+
+
+def test_silence_means_that_everything_was_reviewed(folder, git, capsys):
+    command = ["--no-sandbox", "review", "silent", "--repo", str(folder)]
+    # long.py is too long for a model.
+    assert cli.main(command) == 2
+    git("rm", "-qf", "long.py")
+    assert cli.main(command) == 0

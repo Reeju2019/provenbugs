@@ -33,10 +33,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .bars { display: grid; gap: 26px; margin-top: 28px; }
 .bar { display: grid; grid-template-columns: 8.5rem 1fr 3.6rem; gap: 3px 12px; align-items: center; font-size: .92rem; }
 .bar h3 { grid-column: 1 / -1; }
-.track { height: 14px; background: color-mix(in srgb, var(--line) 55%, transparent); border-radius: 3px; overflow: hidden; }
+.track { position: relative; height: 14px; background: color-mix(in srgb, var(--line) 55%, transparent); border-radius: 3px; }
+.range { position: absolute; top: 50%; height: 2px; background: var(--ink); opacity: .75; }
+.range::before, .range::after { content: ""; position: absolute; top: -4px; width: 2px; height: 10px; background: var(--ink); }
+.range::after { right: 0; }
 .fill { height: 100%; border-radius: 3px; }
-.located .fill { background: var(--faint); }
-.proven .fill { background: var(--ok); }
+.proven .fill { background: var(--faint); }
+.solved .fill { background: var(--ok); }
 .alarm .fill { background: repeating-linear-gradient(-45deg, var(--bug) 0 5px, color-mix(in srgb, var(--bug) 55%, transparent) 5px 9px); }
 .number { text-align: right; font-variant-numeric: tabular-nums; }
 
@@ -89,8 +92,8 @@ details pre { margin-top: 8px; }
   <p id="intro"></p>
   <p class="soft">Every bug here is real: a test fails with it and passes without it. Every bug also has a correct twin, so a model that complains about everything gains nothing. No AI judges the answers. <a href="https://github.com/Reeju2019/provenbugs">Code and method</a></p>
 
-  <h2>What each model found, and what it could prove</h2>
-  <p class="soft">“Located” means that a finding points at the right lines. “Proven” means that the model’s own test fails with the bug and passes without it.</p>
+  <h2>Solved, proven, false alarms</h2>
+  <p class="soft">“Proven” means that the model’s own test fails with the bug and passes without it. “Solved” means proven, and no complaint about the correct twin. The thin line is the range in which the true share probably lies: with this few pairs, close scores mean nothing.</p>
   <div class="bars" id="bars"></div>
 
   <h2>Open any answer</h2>
@@ -132,10 +135,14 @@ $("intro").textContent = data.intro;
 
 for (const r of data.reviewers) {
   const box = el("div", "bar", el("h3", "", r.name));
-  for (const [kind, label] of [["located", "Located"], ["proven", "Proven"], ["alarm", "False alarms"]]) {
+  for (const [kind, label] of [["solved", "Solved"], ["proven", "Proven"], ["alarm", "False alarms"]]) {
+    const [hits, low, high] = r[kind];
     const fill = el("div", "fill");
-    fill.style.width = `${(100 * r[kind]) / r.total}%`;
-    box.append(el("span", "soft", label), el("div", `${kind}`, el("div", "track", fill)), el("span", "number", `${r[kind]}/${r.total}`));
+    const range = el("div", "range");
+    fill.style.width = `${(100 * hits) / r.total}%`;
+    range.style.left = `${100 * low}%`;
+    range.style.width = `${100 * (high - low)}%`;
+    box.append(el("span", "soft", label), el("div", kind, el("div", "track", fill, range)), el("span", "number", `${hits}/${r.total}`));
   }
   $("bars").append(box);
   const button = el("button", "", r.name);
@@ -173,16 +180,16 @@ function diff(lines) {
 const passed = { pass: "passes", assert: "fails", crash: "fails with an error", timeout: "never ends", invalid: "is broken" };
 
 function version(task, name) {
-  const { findings, answers } = reviewer.results[task.id][name];
+  const { findings, answers, error } = reviewer.results[task.id][name];
   const part = el("section", "", el("h3", "", name === "bad" ? "With the bug" : "Correct twin"), diff(task[name]));
-  if (!findings.length) part.append(el("p", "quiet", `${reviewer.name} reported nothing here.`));
+  if (!findings.length) part.append(el("p", "quiet", error ? "The answer could not be read." : `${reviewer.name} reported nothing here.`));
   for (const f of findings) {
     const box = el("div", "finding", el("p", "", el("b", "", `Line ${f.line}. `), f.problem));
     if (f.proof) box.append(diff(f.proof.split("\n").map((line) => ["", line])));
-    const said = (v) => `${passed[f[`on_${v}`]]}${f[`why_${v}`] ? ` (${f[`why_${v}`]})` : ""}`;
+    const said = (v) => `${passed[f.tests[v][0]]}${f.tests[v][1] ? ` (${f.tests[v][1]})` : ""}`;
     box.append(el("div", "result", el("div", "", "Its test, with the bug: ", el("b", "", said("bad"))), el("div", "", "Its test, on the twin: ", el("b", "", said("good")))));
     const text = name === "good" ? "False alarm: this version is correct."
-      : f.proven ? "Proven: the test shows exactly this bug."
+      : f.proven ? "Proven: the test shows this bug. Nobody checked whether the sentence is right too."
       : f.near ? "Right place, but no proof." : "Wrong place, and no proof.";
     box.append(el("p", "verdict", text));
     part.append(box);

@@ -1,5 +1,5 @@
 title = "Search and sort customers"
-description = "The table can now be searched by city and sorted by a column that the visitor picks."
+description = "The table now shows the customers of one city, sorted by a column that the visitor picks."
 file = "customers.py"
 category = "security"
 needs = "change"

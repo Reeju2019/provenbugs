@@ -20,5 +20,13 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check . && ruff format --check .
       - run: pytest -q
+      # The commands of the README, with reviewers that need no model.
       - name: Prove every bug inside the sandbox
         run: provenbugs check
+      - name: Run, report and review
+        run: |
+          provenbugs --only 6 run snapshot --output /tmp/results.jsonl
+          provenbugs report /tmp/results.jsonl
+          provenbugs report results/baselines.jsonl
+          bash .github/demo.sh /tmp/demo
+          provenbugs review silent --repo /tmp/demo

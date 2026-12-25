@@ -10,4 +10,4 @@ def price(weight):
     """Return the price for the first limit that the weight fits into."""
     if weight > LIMITS[-1]:
         raise ValueError("too heavy")
-    return PRICES[min(bisect_right(LIMITS, weight), 2)]
+    return PRICES[bisect_right(LIMITS, weight)]
