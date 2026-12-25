@@ -1,0 +1,16 @@
+name: Idea for a new pair
+description: A kind of bug that is missing
+labels: [pair]
+body:
+  - type: textarea
+    id: change
+    attributes:
+      label: What does the change do, and what is the bug?
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: Which test shows the bug?
+      description: It must fail with the bug and pass without it.
+      render: python

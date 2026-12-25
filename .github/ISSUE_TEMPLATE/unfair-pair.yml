@@ -1,0 +1,18 @@
+name: Unfair pair
+description: A correct twin that is not correct, or a bug that nobody could know about
+labels: [pair]
+body:
+  - type: input
+    id: pair
+    attributes:
+      label: Which pair?
+      placeholder: 14-import-rows
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is unfair about it?
+      description: If you can, add a short test that shows it.
+    validations:
+      required: true
