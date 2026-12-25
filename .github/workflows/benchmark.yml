@@ -61,7 +61,8 @@ jobs:
           ollama --version && ollama list && nproc && free -g
       - name: Review every change
         run: |
-          name=$(echo "$MODEL-$STYLE-$PART" | tr ':/' '--')
+          # Answers that are already in the repository are not asked for again.
+          name=$(echo "$MODEL-$STYLE" | tr ':/' '--')
           echo "NAME=$name" >> "$GITHUB_ENV"
           provenbugs --only "$TASKS" --part "$PART" run "ollama:$MODEL" --style "$STYLE" $PRESSURE \
             --output "results/$name.jsonl"
@@ -80,5 +81,5 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: results-${{ env.NAME }}
+          name: results-${{ env.NAME }}-${{ strategy.job-index }}
           path: results/${{ env.NAME }}.jsonl

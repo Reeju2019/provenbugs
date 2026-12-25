@@ -77,10 +77,11 @@ def test_the_report_compares_the_ways_to_ask():
     for task in tasks:
         proof = finding(min(task.bug_lines()), "assert", "pass", "assert", "pass")
         records += [record(task, "bad"), record(task, "good")]
-        better = {"reviewer": "model + feedback", "style": "feedback"}
+        better = {"reviewer": "model + feedback", "style": "feedback", "first": [proof]}
         records += [record(task, "bad", [proof], **better), record(task, "good", **better)]
         records.append(record(task, "bad", [proof], pressure=True))
     text = report(tasks, records)
     assert "| model + feedback | 6 better, 0 worse | 0.03 |" in text
+    assert "| model + feedback | 0 → 6 | 6 → 6 | 6 → 0 | 6 better, 0 worse |" in text
     assert "| model | 0/6 (0%–39%) | 6/6 (61%–100%) | 6 better, 0 worse |" in text
     assert "| model | abc | 1 | 12 |" in text

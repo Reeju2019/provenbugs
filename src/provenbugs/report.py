@@ -19,7 +19,8 @@ def report(tasks: list[Task], records: list[dict]) -> str:
     parts = [_scores(plain)]
     if models:
         kept = {name: pairs(tasks, normal[name], filtered=True) for name in models}
-        parts += [_styles(plain, models), _filter(plain, kept), _claims(tasks, normal, claimed)]
+        parts += [_styles(plain, models), _corrections(tasks, normal)]
+        parts += [_filter(plain, kept), _claims(tasks, normal, claimed)]
         parts += [_kinds(tasks, plain, models), _bugs(tasks, plain, models), _runs(normal, models)]
     return "\n\n".join(part for part in parts if part) + "\n"
 
@@ -73,6 +74,37 @@ def _styles(plain: dict, models: list[str]) -> str:
         "With so few pairs, a real but small gain will often not show."
     )
     return "\n".join([*head, *rows, "", note])
+
+
+def _corrections(tasks: list[Task], normal: dict) -> str:
+    """Compare the first and the last answer of the same review."""
+    rows = []
+    for name, reviews in normal.items():
+        if any(r["style"] != "feedback" for r in reviews):
+            continue
+        # If the first answer was not readable, there was no second one.
+        first = [
+            r | {"findings": r["first"], "error": r["error"] if len(r["answers"]) == 1 else ""}
+            for r in reviews
+        ]
+        before, after = pairs(tasks, first), pairs(tasks, reviews)
+        cells = []
+        for key in ("solved", "proven", "false_alarm"):
+            old, new = (sum(getattr(p, key) for p in x.values()) for x in (before, after))
+            cells.append(f"{old} → {new}")
+        both = ({k: p.solved for k, p in x.items()} for x in (before, after))
+        rows.append(f"| {name} | {' | '.join(cells)} | {_change(compare(*both))} |")
+    if not rows:
+        return ""
+    head = [
+        "## What a model changes after it saw what its own tests did",
+        "",
+        "The first and the last answer of the same review, so chance plays no part between them.",
+        "",
+        "| Reviewer | Solved | Bug proven | False alarms | Pairs solved |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    return "\n".join([*head, *rows])
 
 
 def _filter(plain: dict, kept: dict) -> str:

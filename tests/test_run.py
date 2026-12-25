@@ -117,7 +117,7 @@ def test_the_steps_come_before_the_findings(ollama):
     task = TASKS[0]
     reviewer = reviewers.create("ollama:pretend", "steps")
     assert reviewer.name == "pretend + steps"
-    assert list(reviewers.STEPS_SCHEMA["properties"]) == ["steps", "findings"]
+    assert list(reviewers.STEPS_SCHEMA["properties"]) == sorted(["findings", "checks"])
     assert "edge case" in reviewers.prompt(task.change("bad"), style="steps")
     assert "edge case" not in reviewers.prompt(task.change("bad"))
     assert len(reviewer.review(task.change("bad"), False, None).findings) == 1
@@ -133,6 +133,7 @@ def test_feedback_lets_the_model_correct_itself(ollama):
     # The test passes on the correct code, so the model takes its finding back.
     review = reviewer.review(retry.change("good"), False, Process())
     assert review.findings == []
+    assert len(review.first) == 1
     assert len(review.answers) == 2
 
 

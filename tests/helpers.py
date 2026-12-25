@@ -21,6 +21,7 @@ def record(task: Task, version: str, findings: list[dict] = (), **more) -> dict:
         "version": version,
         "pressure": False,
         "findings": list(findings),
+        "first": [],
         "answers": ["{}"],
         "error": "",
         "build": "abc",

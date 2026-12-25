@@ -32,10 +32,9 @@ def run(tasks: list[Task], reviewer, box, output: Path, pressure: bool) -> None:
         if _key(record) in known:
             continue
         review = reviewer.review(task.change(version), pressed, box)
-        results = {
-            proof: judge(task, proof, box) for proof in {f["proof"] for f in review.findings}
-        }
-        for finding in review.findings:
+        findings = [*review.findings, *review.first]
+        results = {proof: judge(task, proof, box) for proof in {f["proof"] for f in findings}}
+        for finding in findings:
             finding["tests"] = results[finding["proof"]]
         with output.open("a", encoding="utf-8") as file:
             file.write(json.dumps(record | asdict(review), ensure_ascii=False) + "\n")

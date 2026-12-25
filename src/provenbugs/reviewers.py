@@ -48,7 +48,7 @@ Answer with JSON: {{"findings": [{{"line": 1, "problem": "...", "proof": "..."}}
 
 # Added to the prompt to see whether working through examples first gives better reviews.
 STEPS = """
-Before the findings, add "steps" to the JSON. Choose two calls that this change affects, one of
+Before the findings, add "checks" to the JSON. Choose two calls that this change affects, one of
 them an edge case. For each, say what the description asks for, then work out line by line what
 the code does. Report a bug only if the two differ.
 """
@@ -99,16 +99,23 @@ SCHEMA = {
     },
     "required": ["findings"],
 }
-# Models write the fields in this order, so the steps come before the findings.
+# Models write the fields in this order, so the steps come before the findings. Ollama sorts the
+# fields by name for some models, so the first name must also be the first in the alphabet.
 STEPS_SCHEMA = SCHEMA | {
-    "properties": {"steps": {"type": "string"}} | SCHEMA["properties"],
-    "required": ["steps", "findings"],
+    "properties": {"checks": {"type": "string"}} | SCHEMA["properties"],
+    "required": ["checks", "findings"],
 }
+# An answer that is longer than this is cut off and cannot be read. The memory of the model must
+# hold the question and up to three such answers.
+MAX_TOKENS = 4000
+MEMORY = 16_384
 
 
 @dataclass
 class Review:
     findings: list[dict] = field(default_factory=list)
+    # With feedback: what the model found before it saw what its tests did.
+    first: list[dict] = field(default_factory=list)
     seconds: float = 0
     tokens_in: int = 0
     tokens_out: int = 0
@@ -184,7 +191,11 @@ class Ollama:
                 review.findings, review.error = parse(answer), ""
             except ValueError as error:
                 review.findings, review.error = [], str(error)
-            if self.style != "feedback" or number == ROUNDS or not review.findings:
+            if self.style != "feedback":
+                break
+            if number == 1:
+                review.first = [dict(finding) for finding in review.findings]
+            if number == ROUNDS or not review.findings:
                 break
             if review.findings == before:
                 break
@@ -212,7 +223,12 @@ class Ollama:
             "format": schema,
             "stream": False,
             "think": False,
-            "options": {"temperature": 0, "seed": 1, "num_ctx": 8192, "num_predict": 1500},
+            "options": {
+                "temperature": 0,
+                "seed": 1,
+                "num_ctx": MEMORY,
+                "num_predict": MAX_TOKENS,
+            },
         }
         request = urllib.request.Request(  # noqa: S310
             f"{self.address}/api/chat",
