@@ -8,7 +8,7 @@
 | gemma4:e4b + steps | 6/48 (6%–25%) | 10/48 (12%–34%) | 15/48 (20%–45%) | 30/48 (48%–75%) | 0 |
 | granite4.2:8b | 4/48 (3%–20%) | 16/48 (22%–47%) | 29/48 (46%–73%) | 39/48 (68%–90%) | 5 |
 | granite4.2:8b + feedback | 0/48 (0%–7%) | 0/48 (0%–7%) | 0/48 (0%–7%) | 0/48 (0%–7%) | 5 |
-| granite4.2:8b + steps | 6/24 (12%–45%) | 12/24 (31%–69%) | 9/24 (21%–57%) | 21/24 (69%–96%) | 4 |
+| granite4.2:8b + steps | 9/36 (14%–41%) | 18/36 (34%–66%) | 11/36 (18%–47%) | 30/36 (68%–92%) | 6 |
 | qwen2.5-coder:7b | 1/48 (0%–11%) | 1/48 (0%–11%) | 2/48 (1%–14%) | 9/48 (10%–32%) | 0 |
 | qwen2.5-coder:7b + feedback | 0/48 (0%–7%) | 0/48 (0%–7%) | 0/48 (0%–7%) | 0/48 (0%–7%) | 0 |
 | qwen2.5-coder:7b + steps | 0/48 (0%–7%) | 4/48 (3%–20%) | 36/48 (61%–85%) | 22/48 (33%–60%) | 5 |
@@ -34,9 +34,9 @@
 | qwen3.5:4b + feedback | 3 better, 0 worse | 1.000 |
 | qwen3.5:9b + feedback | 3 better, 0 worse | 1.000 |
 | gemma4:e4b + steps | 3 better, 2 worse | 1.000 |
-| granite4.2:8b + steps | 5 better, 0 worse | 0.312 |
+| granite4.2:8b + steps | 6 better, 0 worse | 0.156 |
 | qwen2.5-coder:7b + steps | 0 better, 1 worse | 1.000 |
-| qwen3.5:4b + steps | 5 better, 0 worse | 0.312 |
+| qwen3.5:4b + steps | 5 better, 0 worse | 0.250 |
 | qwen3.5:9b + steps | 5 better, 1 worse | 0.656 |
 
 “Chance” is the probability of a difference this large if both ways are equally good, corrected for the number of models (sign test, Holm). Above 0.05, do not trust it. With so few pairs, a real but small gain will often not show.
@@ -62,7 +62,7 @@ The first and the last answer of the same review, so chance plays no part betwee
 | gemma4:e4b + steps | 10/48 (12%–34%) | 10/48 (12%–34%) | 3/48 (2%–17%) | 15/48 (20%–45%) | 0 |
 | granite4.2:8b | 11/48 (13%–37%) | 16/48 (22%–47%) | 10/48 (12%–34%) | 22/48 (33%–60%) | 5 |
 | granite4.2:8b + feedback | 0/48 (0%–7%) | 0/48 (0%–7%) | 0/48 (0%–7%) | 0/48 (0%–7%) | 5 |
-| granite4.2:8b + steps | 10/24 (24%–61%) | 12/24 (31%–69%) | 4/24 (7%–36%) | 13/24 (35%–72%) | 4 |
+| granite4.2:8b + steps | 15/36 (27%–58%) | 18/36 (34%–66%) | 4/36 (4%–25%) | 19/36 (37%–68%) | 6 |
 | qwen2.5-coder:7b | 1/48 (0%–11%) | 1/48 (0%–11%) | 0/48 (0%–7%) | 5/48 (5%–22%) | 0 |
 | qwen2.5-coder:7b + feedback | 0/48 (0%–7%) | 0/48 (0%–7%) | 0/48 (0%–7%) | 0/48 (0%–7%) | 0 |
 | qwen2.5-coder:7b + steps | 3/48 (2%–17%) | 4/48 (3%–20%) | 10/48 (12%–34%) | 8/48 (9%–30%) | 5 |
@@ -73,7 +73,7 @@ The first and the last answer of the same review, so chance plays no part betwee
 | qwen3.5:9b + feedback | 9/48 (10%–32%) | 9/48 (10%–32%) | 2/48 (1%–14%) | 14/48 (18%–43%) | 0 |
 | qwen3.5:9b + steps | 16/48 (22%–47%) | 17/48 (23%–50%) | 4/48 (3%–20%) | 25/48 (38%–66%) | 5 |
 
-False alarms without and with the filter: gemma4:e4b 21 → 4, gemma4:e4b + feedback 1 → 1, gemma4:e4b + steps 15 → 3, granite4.2:8b 29 → 10, granite4.2:8b + feedback 0 → 0, granite4.2:8b + steps 9 → 4, qwen2.5-coder:7b 2 → 0, qwen2.5-coder:7b + feedback 0 → 0, qwen2.5-coder:7b + steps 36 → 10, qwen3.5:4b 40 → 16, qwen3.5:4b + feedback 18 → 9, qwen3.5:4b + steps 19 → 7, qwen3.5:9b 24 → 5, qwen3.5:9b + feedback 3 → 2, qwen3.5:9b + steps 20 → 4.
+False alarms without and with the filter: gemma4:e4b 21 → 4, gemma4:e4b + feedback 1 → 1, gemma4:e4b + steps 15 → 3, granite4.2:8b 29 → 10, granite4.2:8b + feedback 0 → 0, granite4.2:8b + steps 11 → 4, qwen2.5-coder:7b 2 → 0, qwen2.5-coder:7b + feedback 0 → 0, qwen2.5-coder:7b + steps 36 → 10, qwen3.5:4b 40 → 16, qwen3.5:4b + feedback 18 → 9, qwen3.5:4b + steps 19 → 7, qwen3.5:9b 24 → 5, qwen3.5:9b + feedback 3 → 2, qwen3.5:9b + steps 20 → 4.
 
 ## Right place, but not proven: what was wrong with the test
 
@@ -84,7 +84,7 @@ False alarms without and with the filter: gemma4:e4b 21 → 4, gemma4:e4b + feed
 | gemma4:e4b + steps | 5 | 11 | 4 | 0 |
 | granite4.2:8b | 6 | 13 | 4 | 0 |
 | granite4.2:8b + feedback | 0 | 0 | 0 | 0 |
-| granite4.2:8b + steps | 1 | 4 | 4 | 0 |
+| granite4.2:8b + steps | 1 | 6 | 5 | 0 |
 | qwen2.5-coder:7b | 4 | 3 | 1 | 0 |
 | qwen2.5-coder:7b + feedback | 0 | 0 | 0 | 0 |
 | qwen2.5-coder:7b + steps | 4 | 9 | 5 | 0 |
@@ -109,14 +109,14 @@ False alarms without and with the filter: gemma4:e4b 21 → 4, gemma4:e4b + feed
 
 | Kind | gemma4:e4b | gemma4:e4b + feedback | gemma4:e4b + steps | granite4.2:8b | granite4.2:8b + feedback | granite4.2:8b + steps | qwen2.5-coder:7b | qwen2.5-coder:7b + feedback | qwen2.5-coder:7b + steps | qwen3.5:4b | qwen3.5:4b + feedback | qwen3.5:4b + steps | qwen3.5:9b | qwen3.5:9b + feedback | qwen3.5:9b + steps |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| boundary | 2/8 | 2/8 | 4/8 | 5/8 | 0/8 | 3/4 | 0/8 | 0/8 | 1/8 | 3/8 | 1/8 | 6/8 | 7/8 | 5/8 | 6/8 |
-| errors | 2/8 | 2/8 | 1/8 | 1/8 | 0/8 | 0/4 | 1/8 | 0/8 | 1/8 | 0/8 | 0/8 | 1/8 | 0/8 | 1/8 | 1/8 |
-| logic | 3/8 | 2/8 | 3/8 | 2/8 | 0/8 | 4/4 | 0/8 | 0/8 | 0/8 | 1/8 | 1/8 | 0/8 | 1/8 | 1/8 | 4/8 |
-| security | 1/8 | 0/8 | 0/8 | 2/8 | 0/8 | 0/4 | 0/8 | 0/8 | 1/8 | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | 1/8 |
-| state | 1/8 | 2/8 | 1/8 | 3/8 | 0/8 | 3/4 | 0/8 | 0/8 | 1/8 | 3/8 | 3/8 | 0/8 | 3/8 | 2/8 | 3/8 |
-| time | 0/8 | 0/8 | 1/8 | 3/8 | 0/8 | 2/4 | 0/8 | 0/8 | 0/8 | 1/8 | 1/8 | 1/8 | 0/8 | 0/8 | 2/8 |
-| needs the change | 6/37 | 6/37 | 5/37 | 13/37 | 0/37 | 9/19 | 0/37 | 0/37 | 2/37 | 6/37 | 5/37 | 6/37 | 9/37 | 8/37 | 13/37 |
-| needs the file | 3/11 | 2/11 | 5/11 | 3/11 | 0/11 | 3/5 | 1/11 | 0/11 | 2/11 | 2/11 | 1/11 | 2/11 | 2/11 | 1/11 | 4/11 |
+| boundary | 2/8 | 2/8 | 4/8 | 5/8 | 0/8 | 5/6 | 0/8 | 0/8 | 1/8 | 3/8 | 1/8 | 6/8 | 7/8 | 5/8 | 6/8 |
+| errors | 2/8 | 2/8 | 1/8 | 1/8 | 0/8 | 0/6 | 1/8 | 0/8 | 1/8 | 0/8 | 0/8 | 1/8 | 0/8 | 1/8 | 1/8 |
+| logic | 3/8 | 2/8 | 3/8 | 2/8 | 0/8 | 5/6 | 0/8 | 0/8 | 0/8 | 1/8 | 1/8 | 0/8 | 1/8 | 1/8 | 4/8 |
+| security | 1/8 | 0/8 | 0/8 | 2/8 | 0/8 | 1/6 | 0/8 | 0/8 | 1/8 | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | 1/8 |
+| state | 1/8 | 2/8 | 1/8 | 3/8 | 0/8 | 4/6 | 0/8 | 0/8 | 1/8 | 3/8 | 3/8 | 0/8 | 3/8 | 2/8 | 3/8 |
+| time | 0/8 | 0/8 | 1/8 | 3/8 | 0/8 | 3/6 | 0/8 | 0/8 | 0/8 | 1/8 | 1/8 | 1/8 | 0/8 | 0/8 | 2/8 |
+| needs the change | 6/37 | 6/37 | 5/37 | 13/37 | 0/37 | 15/29 | 0/37 | 0/37 | 2/37 | 6/37 | 5/37 | 6/37 | 9/37 | 8/37 | 13/37 |
+| needs the file | 3/11 | 2/11 | 5/11 | 3/11 | 0/11 | 3/7 | 1/11 | 0/11 | 2/11 | 2/11 | 1/11 | 2/11 | 2/11 | 1/11 | 4/11 |
 
 ## Bug by bug
 
@@ -124,51 +124,51 @@ P = proven with a test, L = located only, – = missed, ! = false alarm on the t
 
 | Task | gemma4:e4b | gemma4:e4b + feedback | gemma4:e4b + steps | granite4.2:8b | granite4.2:8b + feedback | granite4.2:8b + steps | qwen2.5-coder:7b | qwen2.5-coder:7b + feedback | qwen2.5-coder:7b + steps | qwen3.5:4b | qwen3.5:4b + feedback | qwen3.5:4b + steps | qwen3.5:9b | qwen3.5:9b + feedback | qwen3.5:9b + steps |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 01-last-page | L | – | – | – | – |  | – | – | – | L ! | L | P | P | P | P |
+| 01-last-page | L | – | – | – | – | P | – | – | – | L ! | L | P | P | P | P |
 | 02-retry | – ! | – | – ! | P ! | – | L ! | – | – | – ! | L ! | L | – ! | P ! | – | L ! |
 | 03-rate-limit | – ! | – | P ! | P | – | P ! | – | – | L ! | – ! | – ! | P ! | P ! | P | L |
 | 04-chunks | L ! | – | L | P ! | – |  | L | – | – ! | P ! | L ! | L | P ! | – ! | P ! |
-| 05-best-price | P ! | P | P ! | P | – |  | – | – | – ! | P ! | P | – ! | – ! | – | P ! |
+| 05-best-price | P ! | P | P ! | P | – | P ! | – | – | – ! | P ! | P | – ! | – ! | – | P ! |
 | 06-merge-bookings | – | – | – | P ! | – | P | – | – | – ! | L ! | L | – | L | – | P |
 | 07-average-rating | P | – | P | L ! | – | P ! | L | – | – | L ! | L | L | P | P | P |
 | 08-newest-version | – | – | – | – ! | – |  | – | – | L ! | L ! | – ! | – | – ! | – | – ! |
-| 09-roles | – | – | – | P | – |  | – | – | P ! | – ! | – ! | – | – | – | P |
+| 09-roles | – | – | – | P | – | P | – | – | P ! | – ! | – ! | – | – | – | P |
 | 10-user-files | – | – | – | L ! | – | L | – | – | – ! | L ! | – | – | L | – | – |
 | 11-sort-customers | L ! | – | L ! | L ! | – | L | L | – | L ! | L ! | L | L ! | L ! | – | L ! |
 | 12-signed-link | L ! | L | L | L ! | – |  | – | – | – ! | L ! | L ! | – ! | L ! | – | L ! |
-| 13-save-settings | – | – | – ! | L | – |  | – | – | L ! | L ! | – | L ! | – ! | – | L ! |
+| 13-save-settings | – | – | – ! | L | – | L | – | – | L ! | L ! | – | L ! | – ! | – | L ! |
 | 14-import-rows | L | – | L ! | L ! | – | L ! | – | – | P ! | L ! | – | L | L | P | L |
 | 15-transfer | P | P | L | L ! | – | – ! | L | – | L ! | – ! | – | L ! | L ! | L | P |
 | 16-zero-limit | – | – | – | – | – |  | – | – | L ! | L | L | L | L | – | L ! |
-| 17-rate-cache | L ! | L | L ! | P | – |  | – | – | – ! | L | – | L | L | – | L |
+| 17-rate-cache | L ! | L | L ! | P | – | P | – | – | – ! | L | – | L | L | – | L |
 | 18-expired-sessions | L ! | L | L ! | L ! | – | P ! | L ! | – | L ! | P ! | P | L ! | L ! | L | L ! |
 | 19-reserve-stock | L | L | – | – | – | L | – | – | – | – | – | L | L | – | L |
 | 20-undo | L ! | P | L ! | – ! | – |  | – | – | – ! | L ! | – ! | – | P | P | P ! |
-| 21-next-payment | L ! | – | L ! | L | – |  | – ! | – | – | L ! | L | L ! | L ! | – | P |
+| 21-next-payment | L ! | – | L ! | L | – | P | – ! | – | – | L ! | L | L ! | L ! | – | P |
 | 22-local-day | L ! | L | L | L ! | – | L | – | – | L ! | L ! | L | L | L ! | – | L ! |
 | 23-opening-hours | – | – | – | P ! | – | P | – | – | L | P ! | P ! | P | L ! | L ! | L ! |
 | 24-duration | L ! | L | L | L | – |  | – | – | – | L ! | L | L | L | – | – |
-| 25-newest-items | P | P | P | P ! | – |  | L | – | – ! | L ! | L | P ! | P | P | P |
+| 25-newest-items | P | P | P | P ! | – | P ! | L | – | – ! | L ! | L | P ! | P | P | P |
 | 26-parcel-price | P ! | P | P ! | P ! | – | P | – | – | L ! | P ! | P ! | P ! | P ! | P | P |
 | 27-seat-row | L | – | P | – | – | P | – | – | P ! | L | L | P | – | – | P |
 | 28-steady-heart | – | – | – | L ! | – |  | – | – | – | P ! | – | P | P | P | P |
-| 29-delivery-time | L ! | – | L | L ! | – |  | – | – | L ! | L ! | – | L ! | – | – | L ! |
+| 29-delivery-time | L ! | – | L | L ! | – | L | – | – | L ! | L ! | – | L ! | – | – | L ! |
 | 30-invoice-tax | L ! | – | L ! | L ! | – | P | – | – | – ! | L ! | L ! | L | L ! | – | – ! |
 | 31-shared-rank | P ! | P | L | L ! | – | P ! | – | – | – ! | L ! | L ! | L ! | – ! | – | P ! |
 | 32-find-member | L | – | P | L | – |  | – | – | – | L | L | L | L | – | L |
-| 33-comment-html | – | – | – | – | – |  | – | – | L ! | L ! | L | – | – ! | – | – ! |
+| 33-comment-html | – | – | – | – | – | – | – | – | L ! | L ! | L | – | – ! | – | – ! |
 | 34-reset-code | – | – | – | L | – | L | – | – | L ! | L ! | – | L | – | – | – |
 | 35-delete-note | P ! | – | L | L ! | – | L ! | – | – | – ! | L ! | – ! | L | – | – | – |
 | 36-hide-secrets | – ! | – | L | P ! | – |  | – | – | – ! | L ! | – ! | L ! | – ! | – | – |
-| 37-broken-config | L | – | L | L ! | – |  | – | – | L ! | – ! | – ! | P | – | – | – ! |
+| 37-broken-config | L | – | L | L ! | – | L | – | – | L ! | – ! | – ! | P | – | – | – ! |
 | 38-missing-price | P | P | P ! | P ! | – | L | P | – | – ! | L ! | L | L ! | L | – | – |
 | 39-quiet-mode | – | – | – | – | – | – | – | – | – ! | – | – | L | – | – | – |
 | 40-all-or-nothing | L ! | – | – ! | L ! | – |  | – | – | – ! | L ! | L | L ! | L ! | L | L |
-| 41-form-defaults | L ! | – | L | L ! | – |  | – | – | L | L ! | – ! | – | L ! | L ! | – |
+| 41-form-defaults | L ! | – | L | L ! | – | – | – | – | L | L ! | – ! | – | L ! | L ! | – |
 | 42-menu-buttons | – | – | – | P | – | P | L | – | – ! | L | L | L ! | L | – | L ! |
 | 43-expense-shares | P | P | P | L | – | P | – | – | P | P ! | P ! | L ! | P ! | – | P ! |
 | 44-room-guests | L | L | L | P | – |  | L | – | L ! | P ! | P | L | P | P | P |
-| 45-week-label | – | – | – | – | – |  | – | – | – | L | L | L | – | – | – |
+| 45-week-label | – | – | – | – | – | – | – | – | – | L | L | L | – | – | – |
 | 46-adult-check | L ! | – ! | L ! | L ! | – | – | – | – | L ! | L ! | L ! | L ! | L ! | – | – |
 | 47-free-room | – | – | P | P ! | – | P ! | – | – | L ! | L ! | L ! | L | L ! | – | P ! |
 | 48-sign-out | – | – | – | P ! | – |  | – | – | – | L ! | L ! | L | – ! | – | – |
@@ -182,7 +182,7 @@ P = proven with a test, L = located only, – = missed, ! = false alarm on the t
 | gemma4:e4b + steps | dc35e8d9c606 | 43.2 | 34988 |
 | granite4.2:8b | f586c02fdecd | 113.9 | 80784 |
 | granite4.2:8b + feedback | f586c02fdecd | 151.1 | 86277 |
-| granite4.2:8b + steps | f586c02fdecd | 265.9 | 70249 |
+| granite4.2:8b + steps | f586c02fdecd | 262.7 | 104721 |
 | qwen2.5-coder:7b | dae161e27b0e | 18.8 | 1984 |
 | qwen2.5-coder:7b + feedback | dae161e27b0e | 17.6 | 1810 |
 | qwen2.5-coder:7b + steps | dae161e27b0e | 50.1 | 32102 |
