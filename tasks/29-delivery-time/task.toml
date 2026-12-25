@@ -1,0 +1,6 @@
+title = "Tell customers when their food arrives"
+description = "Shows the minutes for the ride plus ten minutes in the kitchen."
+file = "delivery.py"
+category = "logic"
+needs = "file"
+bug = "The distance is in kilometres but is treated as metres, so every ride takes no time."

@@ -1,0 +1,6 @@
+title = "Add up the basket"
+description = "Shows the total and lists the products that have no price at the moment."
+file = "basket.py"
+category = "errors"
+needs = "file"
+bug = "A product without a price raises an error instead of being listed."

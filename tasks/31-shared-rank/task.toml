@@ -1,0 +1,6 @@
+title = "Share a rank when points are equal"
+description = "Two players in second place are both second, and the next player is fourth."
+file = "ranking.py"
+category = "logic"
+needs = "change"
+bug = "The player after a shared second place is third instead of fourth."

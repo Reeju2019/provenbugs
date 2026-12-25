@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from math import sqrt
+from math import comb, sqrt
 
 from .sandbox import FAILED
 from .tasks import Task
@@ -56,29 +56,72 @@ class Score:
     located: Rate  # bugs with a finding at the right place
     proven: Rate  # bugs with a test that shows exactly this bug
     false_alarms: Rate  # correct changes with at least one finding
-    told_apart: Rate  # pairs with the bug located and the correct twin left alone
+    solved: Rate  # pairs with the bug proven and the correct twin left alone
 
 
-def score(tasks: list[Task], records: Iterable[dict], filtered: bool = False) -> Score:
-    """Score the reviews of one reviewer under one condition.
+@dataclass(frozen=True)
+class Pair:
+    """What a reviewer said about both versions of one task."""
+
+    located: bool
+    proven: bool
+    false_alarm: bool
+
+    @property
+    def solved(self) -> bool:
+        return self.proven and not self.false_alarm
+
+
+def pairs(tasks: list[Task], records: Iterable[dict], filtered: bool = False) -> dict[str, Pair]:
+    """Return the result of each task that was reviewed in both versions.
 
     With `filtered`, only findings count whose own test fails on the reviewed code.
     """
-    reviews = {(r["task"], r["version"]): r for r in records}
-    located, shown, alarms, apart = [], [], [], []
+    reviews = {(r["task"], r["version"]): r["findings"] for r in records}
+    result = {}
     for task in tasks:
-        found = {}
-        for version in ("bad", "good"):
-            record = reviews.get((task.id, version))
-            if record is not None:
-                found[version] = [
-                    f for f in record["findings"] if not filtered or backed(f, version)
-                ]
-        if "bad" in found:
-            located.append(any(near_bug(task, f) for f in found["bad"]))
-            shown.append(any(proven(f) for f in found["bad"]))
-        if "good" in found:
-            alarms.append(bool(found["good"]))
-        if len(found) == 2:
-            apart.append(located[-1] and not alarms[-1])
-    return Score(*(Rate(sum(r), len(r)) for r in (located, shown, alarms, apart)))
+        if not all((task.id, version) in reviews for version in ("bad", "good")):
+            continue
+        bad, good = (
+            [f for f in reviews[task.id, v] if not filtered or backed(f, v)]
+            for v in ("bad", "good")
+        )
+        result[task.id] = Pair(
+            located=any(near_bug(task, f) for f in bad),
+            proven=any(proven(f) for f in bad),
+            false_alarm=bool(good),
+        )
+    return result
+
+
+def score(results: Iterable[Pair]) -> Score:
+    results = list(results)
+    return Score(
+        *(
+            Rate(sum(getattr(pair, name) for pair in results), len(results))
+            for name in ("located", "proven", "false_alarm", "solved")
+        )
+    )
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """Two ways to review the same tasks."""
+
+    better: int  # tasks that only the second one gets right
+    worse: int  # tasks that only the first one gets right
+
+    @property
+    def chance(self) -> float:
+        """Return how likely a difference this large is if both are equally good (sign test)."""
+        n = self.better + self.worse
+        tail = sum(comb(n, k) for k in range(min(self.better, self.worse) + 1)) / 2**n
+        return min(1.0, 2 * tail)
+
+
+def compare(first: dict[str, bool], second: dict[str, bool]) -> Comparison:
+    both = first.keys() & second.keys()
+    return Comparison(
+        better=sum(second[key] and not first[key] for key in both),
+        worse=sum(first[key] and not second[key] for key in both),
+    )

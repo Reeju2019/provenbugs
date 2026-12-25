@@ -1,0 +1,6 @@
+title = "Delete a note"
+description = "Users can now delete their notes."
+file = "notes.py"
+category = "security"
+needs = "file"
+bug = "Anyone can delete the notes of other users."

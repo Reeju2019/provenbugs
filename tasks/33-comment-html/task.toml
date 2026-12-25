@@ -1,0 +1,6 @@
+title = "Show who wrote a comment"
+description = "Comments now start with the name that the visitor typed in."
+file = "comments.py"
+category = "security"
+needs = "change"
+bug = "The name goes into the page as it is, so a visitor can put a script into it."

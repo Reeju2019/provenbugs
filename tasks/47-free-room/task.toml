@@ -1,0 +1,6 @@
+title = "Check whether a room is free"
+description = "Guests can now ask for a room between two dates."
+file = "stays.py"
+category = "time"
+needs = "file"
+bug = "A room is not free on the day the last guests leave."

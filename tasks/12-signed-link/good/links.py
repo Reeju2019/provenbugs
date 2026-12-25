@@ -15,6 +15,10 @@ def create(key, email, role):
 
 def read(key, link):
     """Return (email, role), or None if the link was changed."""
-    email, role, signature = link.rsplit("|", 2)
-    expected = _sign(key, f"{email}|{role}")
-    return (email, role) if hmac.compare_digest(signature, expected) else None
+    invitation, _, signature = link.rpartition("|")
+    email, _, role = invitation.rpartition("|")
+    return (email, role) if _same(signature, _sign(key, invitation)) else None
+
+
+def _same(first, second):
+    return hmac.compare_digest(first.encode(), second.encode())

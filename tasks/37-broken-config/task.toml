@@ -1,0 +1,6 @@
+title = "Start without a settings file"
+description = "A new installation has no file yet and starts with an empty one. A damaged file must still stop the start."
+file = "config.py"
+category = "errors"
+needs = "change"
+bug = "A damaged file is ignored, so the app starts with empty settings."

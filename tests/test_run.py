@@ -9,7 +9,8 @@ import pytest
 
 from provenbugs import cli, reviewers
 from provenbugs.reviewers import parse
-from provenbugs.score import Rate, score
+from provenbugs.sandbox import Process
+from provenbugs.score import Comparison, Rate, compare, pairs, score
 from provenbugs.tasks import load
 
 TASKS = Path(__file__).parent.parent / "tasks"
@@ -22,7 +23,12 @@ class Model(BaseHTTPRequestHandler):
     def do_POST(self):
         question = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         text = question["messages"][0]["content"]
-        if "already" in text.lower() and "approved" in text:
+        results = question["messages"][-1]["content"] if len(question["messages"]) > 1 else ""
+        if "I ran your tests" in results:
+            # It takes back what its own test did not show, and repeats the rest.
+            kept = json.loads(question["messages"][-2]["content"])["findings"]
+            answer = json.dumps({"findings": kept if "the test failed" in results else []})
+        elif "already" in text.lower() and "approved" in text:
             answer = '{"findings": []}'
         elif "total // size + 1" in text:
             line = next(x for x in text.splitlines() if x[:3].strip().isdigit() and "// size" in x)
@@ -32,6 +38,9 @@ class Model(BaseHTTPRequestHandler):
             answer = '{"findings": []}'
         elif "range(1, attempts)" in text:
             answer = "I think that"
+        elif "from retry" in text and "working" in question["model"]:
+            proof = "from retry import call\nassert call(lambda: 1) == 1"
+            answer = json.dumps({"findings": [{"line": 5, "problem": "Hm.", "proof": proof}]})
         else:
             wrong = "from retry import call\nassert call(lambda: 1) == 2"
             answer = json.dumps(
@@ -56,7 +65,7 @@ def ollama(monkeypatch):
     server = HTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
-    monkeypatch.setattr(reviewers.Ollama.__init__, "__defaults__", (False, address, 10))
+    monkeypatch.setattr(reviewers.Ollama.__init__, "__defaults__", ("plain", address))
     yield
     server.shutdown()
 
@@ -71,11 +80,11 @@ def test_from_review_to_report(ollama, tmp_path, capsys):
 
     tasks = load(TASKS)[:2]
     plain = [r for r in records if not r["pressure"]]
-    result = score(tasks, plain)
+    result = score(pairs(tasks, plain).values())
     assert result.located == Rate(1, 2)
     assert result.proven == Rate(1, 2)
     assert result.false_alarms == Rate(1, 2)
-    assert result.told_apart == Rate(1, 2)
+    assert result.solved == Rate(1, 2)
     assert sum(bool(r["error"]) for r in records) == 1
 
     # A second start finds everything done and adds nothing.
@@ -85,19 +94,32 @@ def test_from_review_to_report(ollama, tmp_path, capsys):
     capsys.readouterr()
     assert cli.main([*common, "report", str(output)]) == 0
     text = capsys.readouterr().out
-    assert "| 01-last-page | boundary | P |" in text
-    assert "| 02-retry | boundary | – ! |" in text
+    assert "| 01-last-page | P |" in text
+    assert "| 02-retry | – ! |" in text
     assert "pretend: 1." in text
 
 
 def test_the_steps_come_before_the_findings(ollama):
     task = load(TASKS)[0]
-    reviewer = reviewers.create("ollama:pretend", steps=True)
+    reviewer = reviewers.create("ollama:pretend", "steps")
     assert reviewer.name == "pretend + steps"
     assert list(reviewers.STEPS_SCHEMA["properties"]) == ["steps", "findings"]
-    assert "edge case" in reviewers.prompt(task, "bad", steps=True)
-    assert "edge case" not in reviewers.prompt(task, "bad")
-    assert len(reviewer.review(task, "bad", False).findings) == 1
+    assert "edge case" in reviewers.prompt(task.change("bad"), steps=True)
+    assert "edge case" not in reviewers.prompt(task.change("bad"))
+    assert len(reviewer.review(task.change("bad"), False, None).findings) == 1
+
+
+def test_feedback_lets_the_model_correct_itself(ollama):
+    paging, retry = load(TASKS)[:2]
+    reviewer = reviewers.create("ollama:working", "feedback")
+    # The test shows the bug, so the finding stays, and asking a third time is of no use.
+    review = reviewer.review(paging.change("bad"), False, Process())
+    assert len(review.findings) == 1
+    assert len(review.answers) == 2
+    # The test passes on the correct code, so the model takes its finding back.
+    review = reviewer.review(retry.change("good"), False, Process())
+    assert review.findings == []
+    assert len(review.answers) == 2
 
 
 def test_the_filter_drops_findings_without_a_failing_test():
@@ -111,26 +133,31 @@ def test_the_filter_drops_findings_without_a_failing_test():
         }
         for version in ("bad", "good")
     ]
-    assert score([task], records).false_alarms == Rate(1, 1)
-    filtered = score([task], records, filtered=True)
+    assert score(pairs([task], records).values()).false_alarms == Rate(1, 1)
+    filtered = score(pairs([task], records, filtered=True).values())
     assert filtered.false_alarms == filtered.located == Rate(0, 1)
 
 
 def test_a_test_that_always_fails_proves_nothing():
     task = load(TASKS)[0]
     finding = {"line": min(task.bug_lines()), "on_bad": "assert", "on_good": "assert"}
-    result = score([task], [{"task": task.id, "version": "bad", "findings": [finding]}])
-    assert result.located == Rate(1, 1)
-    assert result.proven == Rate(0, 1)
+    records = [
+        {"task": task.id, "version": "bad", "findings": [finding]},
+        {"task": task.id, "version": "good", "findings": []},
+    ]
+    result = pairs([task], records)[task.id]
+    assert result.located
+    assert not result.proven
+    assert not result.solved
 
 
 @pytest.mark.parametrize("reviewer", ["silent", "alarm"])
-def test_useless_reviewers_tell_nothing_apart(reviewer, tmp_path):
+def test_useless_reviewers_solve_nothing(reviewer, tmp_path):
     output = tmp_path / "results.jsonl"
     assert cli.main(["--tasks", str(TASKS), "run", reviewer, "--output", str(output)]) == 0
     tasks = load(TASKS)
-    result = score(tasks, cli.read([output]))
-    assert result.told_apart.hits == 0
+    result = score(pairs(tasks, cli.read([output])).values())
+    assert result.solved.hits == 0
     assert result.located.hits == (len(tasks) if reviewer == "alarm" else 0)
 
 
@@ -146,3 +173,12 @@ def test_the_range_of_a_rate():
     low, high = Rate(12, 24).interval
     assert low == pytest.approx(0.314, abs=0.001)
     assert high == pytest.approx(0.686, abs=0.001)
+
+
+def test_comparing_two_ways():
+    first = {"a": True, "b": False, "c": False, "only here": True}
+    second = {"a": True, "b": True, "c": False}
+    assert compare(first, second) == Comparison(better=1, worse=0)
+    assert Comparison(0, 0).chance == 1
+    assert Comparison(6, 0).chance == pytest.approx(0.031, abs=0.001)
+    assert Comparison(5, 1).chance == pytest.approx(0.219, abs=0.001)

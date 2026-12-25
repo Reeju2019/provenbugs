@@ -1,0 +1,6 @@
+title = "Check the age of a buyer"
+description = "Some products are only for people who are at least 18."
+file = "ages.py"
+category = "time"
+needs = "change"
+bug = "Leap days are ignored, so people count as 18 a few days before their birthday."

@@ -1,0 +1,6 @@
+title = "Mute the app for one task"
+description = "The sound is off during a task and comes back afterwards, also when the task fails."
+file = "quiet.py"
+category = "errors"
+needs = "change"
+bug = "If the task fails, the sound stays off."

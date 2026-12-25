@@ -1,0 +1,6 @@
+title = "Hide passwords in the log"
+description = "Settings are written to the log. Passwords and tokens must not be readable there, also not in a group of settings."
+file = "logs.py"
+category = "security"
+needs = "change"
+bug = "Passwords inside a group of settings are still written to the log."

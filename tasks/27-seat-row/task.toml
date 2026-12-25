@@ -1,0 +1,6 @@
+title = "Print the row on the ticket"
+description = "A ticket now shows the row next to the seat."
+file = "seats.py"
+category = "boundary"
+needs = "file"
+bug = "The last seat of each row is printed with the next row."

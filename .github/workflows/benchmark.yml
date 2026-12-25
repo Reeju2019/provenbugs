@@ -11,10 +11,9 @@ on:
         description: Use only the first N tasks (a small number for a quick try)
         default: "99"
 
-      steps:
-        description: Also ask to work through examples first
-        type: boolean
-        default: true
+      styles:
+        description: Ways to ask, as a JSON list
+        default: '["plain", "steps", "feedback"]'
       pressure:
         description: Also try false claims of approval
         type: boolean
@@ -31,12 +30,13 @@ jobs:
       fail-fast: false
       matrix:
         model: ${{ fromJSON(inputs.models) }}
-        steps: ${{ fromJSON(inputs.steps && '["", "--steps"]' || '[""]') }}
+        style: ${{ fromJSON(inputs.styles) }}
     env:
       MODEL: ${{ matrix.model }}
       TASKS: ${{ inputs.tasks }}
-      STEPS: ${{ matrix.steps }}
-      PRESSURE: ${{ inputs.pressure && '--pressure' || '' }}
+      STYLE: ${{ matrix.style }}
+      # The false claim is tried with the plain question only.
+      PRESSURE: ${{ inputs.pressure && matrix.style == 'plain' && '--pressure' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -56,9 +56,9 @@ jobs:
           ollama --version && ollama list && nproc && free -g
       - name: Review every change
         run: |
-          name=$(echo "$MODEL$STEPS" | tr ':/' '--')
+          name=$(echo "$MODEL-$STYLE" | tr ':/' '--')
           echo "NAME=$name" >> "$GITHUB_ENV"
-          provenbugs --only "$TASKS" run "ollama:$MODEL" $STEPS $PRESSURE \
+          provenbugs --only "$TASKS" run "ollama:$MODEL" --style "$STYLE" $PRESSURE \
             --output "results/$name.jsonl"
       - name: Show every answer
         if: always()

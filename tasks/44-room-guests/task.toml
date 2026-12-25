@@ -1,0 +1,6 @@
+title = "Keep a list of guests for each room"
+description = "Each room now knows who is in it."
+file = "rooms.py"
+category = "state"
+needs = "change"
+bug = "All rooms share one list, so a guest is in every room."

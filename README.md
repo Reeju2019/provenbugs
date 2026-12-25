@@ -9,7 +9,7 @@ It uses open models on your own computer. It costs nothing, needs no key, and no
 
 ## How it works
 
-There are 24 small Python changes. Each one exists twice: once with a bug, and once as a **correct twin** that looks almost the same.
+There are 48 small Python changes. Each one exists twice: once with a bug, and once as a **correct twin** that looks almost the same.
 
 ```diff
  def last_page(total, size=20):

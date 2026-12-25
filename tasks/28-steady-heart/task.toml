@@ -1,0 +1,6 @@
+title = "Show an average only when there is enough data"
+description = "The average jumped around at the start. It is now shown only once the window is full."
+file = "window.py"
+category = "boundary"
+needs = "file"
+bug = "The window never holds more than its size, so the average is never shown."

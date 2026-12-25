@@ -1,0 +1,6 @@
+title = "Label charts with the week"
+description = "Labels follow the international week, such as 2026-W53."
+file = "weeks.py"
+category = "time"
+needs = "change"
+bug = "The first days of January get the wrong year, such as 2027-W53."

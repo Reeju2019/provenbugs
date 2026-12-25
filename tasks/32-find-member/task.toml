@@ -1,0 +1,6 @@
+title = "Find members by name"
+description = "The search box finds a member by the full name, however it is written."
+file = "members.py"
+category = "logic"
+needs = "file"
+bug = "Names are stored in small letters but the search is not, so \"Ada\" is never found."

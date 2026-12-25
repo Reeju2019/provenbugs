@@ -1,0 +1,6 @@
+title = "Price parcels by weight"
+description = "Parcels up to and including 2 kg cost 4 euros, up to 5 kg 6 euros, up to 10 kg 9 euros."
+file = "parcels.py"
+category = "boundary"
+needs = "change"
+bug = "A parcel of exactly 2 kg costs as much as one of 5 kg."

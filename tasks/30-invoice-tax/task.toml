@@ -1,0 +1,6 @@
+title = "Add tax to the invoice"
+description = "Tax is 19 percent. It is rounded once, on the sum of the invoice, as the tax office asks."
+file = "invoice.py"
+category = "logic"
+needs = "change"
+bug = "Tax is rounded for each line, so the total can be off by a few cents."

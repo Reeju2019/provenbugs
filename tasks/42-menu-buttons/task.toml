@@ -1,0 +1,6 @@
+title = "Build the menu from a list"
+description = "Each entry of the menu opens its own page."
+file = "menu.py"
+category = "state"
+needs = "change"
+bug = "Every button opens the last page."

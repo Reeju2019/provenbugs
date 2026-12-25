@@ -1,0 +1,6 @@
+title = "Show only the newest entries"
+description = "Visitors choose how many of the newest entries they see. 0 hides the list."
+file = "feed.py"
+category = "boundary"
+needs = "change"
+bug = "Choosing 0 shows every entry instead of none."

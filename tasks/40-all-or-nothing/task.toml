@@ -1,0 +1,6 @@
+title = "Order several products at once"
+description = "If one product is not available, nothing is ordered."
+file = "orders.py"
+category = "errors"
+needs = "file"
+bug = "Products before the missing one are already taken from the stock."

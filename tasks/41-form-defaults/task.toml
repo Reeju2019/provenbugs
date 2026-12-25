@@ -1,0 +1,6 @@
+title = "Fill empty fields with defaults"
+description = "Fields that the visitor leaves out get the default value."
+file = "forms.py"
+category = "state"
+needs = "file"
+bug = "The defaults themselves are changed, so the next visitor gets the values of the last one."

@@ -1,0 +1,6 @@
+title = "Show the share of each expense"
+description = "The chart needs each expense as a part of the whole."
+file = "expenses.py"
+category = "state"
+needs = "file"
+bug = "The amounts can be read only once, so after adding them up nothing is left."

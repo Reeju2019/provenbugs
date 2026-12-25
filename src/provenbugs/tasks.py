@@ -9,33 +9,53 @@ VERSIONS = ("bad", "good")
 
 
 @dataclass(frozen=True)
+class Change:
+    """A change to one file. This is all that a reviewer gets to see."""
+
+    title: str
+    description: str
+    file: str
+    before: str
+    after: str
+    # Every file that a test may import, by its path. It includes the changed one.
+    files: dict[str, str]
+
+    @property
+    def module(self) -> str:
+        """Return the name for `import`, such as shop.price for src/shop/price.py."""
+        path = self.file.removeprefix("src/").removesuffix(".py").removesuffix("/__init__")
+        return path.replace("/", ".")
+
+    @property
+    def diff(self) -> str:
+        old, new = self.before.splitlines(), self.after.splitlines()
+        return "\n".join(unified_diff(old, new, f"a/{self.file}", f"b/{self.file}", lineterm=""))
+
+    @property
+    def added_lines(self) -> set[int]:
+        """Return the line numbers that the change adds."""
+        return _new_lines(self.before, self.after)
+
+
+@dataclass(frozen=True)
 class Task:
     id: str
     title: str
     description: str
     file: str
     category: str
+    # "file" if the bug only shows when the change is read together with the rest of the file.
+    needs: str
     bug: str
     before: str
     good: str
     bad: str
     hidden_test: str
 
-    @property
-    def module(self) -> str:
-        return self.file.removesuffix(".py")
-
-    def code(self, version: str) -> str:
-        return {"good": self.good, "bad": self.bad}[version]
-
-    def diff(self, version: str) -> str:
-        """Return the change as a reviewer sees it in a pull request."""
-        old, new = self.before.splitlines(), self.code(version).splitlines()
-        return "\n".join(unified_diff(old, new, f"a/{self.file}", f"b/{self.file}", lineterm=""))
-
-    def added_lines(self, version: str) -> set[int]:
-        """Return the line numbers that the change adds."""
-        return _new_lines(self.before, self.code(version))
+    def change(self, version: str) -> Change:
+        after = {"good": self.good, "bad": self.bad}[version]
+        files = {self.file: after}
+        return Change(self.title, self.description, self.file, self.before, after, files)
 
     def bug_lines(self) -> set[int]:
         """Return the lines of the bad version that differ from the correct one."""

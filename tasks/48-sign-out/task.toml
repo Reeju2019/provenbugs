@@ -1,0 +1,6 @@
+title = "Sign people out when they do nothing"
+description = "After half an hour without a click, people are signed out."
+file = "signout.py"
+category = "time"
+needs = "file"
+bug = "The limit is in milliseconds and the times are in seconds, so people stay signed in for 20 days."
