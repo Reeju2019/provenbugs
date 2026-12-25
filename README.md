@@ -28,6 +28,14 @@ assert last_page(20, 20) == 1
 
 That test fails on the first version and passes on the second, so the bug is **proven**. If the reviewer also has nothing to complain about in the correct twin, the pair is **solved**.
 
+Why the test matters: `qwen3.5:4b` pointed at exactly the right line here. It wrote that the formula "overcounts pages when the total items are not a perfect multiple of the page size", which is the wrong way round. And its test asked for the bug:
+
+```python
+assert last_page(20, 20) == 2
+```
+
+A benchmark that only compares lines would count this as a bug found. Here it is not. ([The whole answer](results/trial.jsonl), from a trial run on three pairs.)
+
 | Score | What it means |
 | --- | --- |
 | **Solved** | The bug is proven, and there is no finding about the correct twin |
@@ -40,7 +48,7 @@ No AI judges another AI. Every score comes from running tests, so the same answe
 ## Results
 
 <!-- results -->
-The models have not run on this version yet. These are the reviewers that a score has to beat, and none of them understands anything:
+The models have not run on all 48 pairs yet. These are the reviewers that a score has to beat, and none of them understands anything:
 
 | Reviewer | Solved | Bug proven | False alarms |
 | --- | --- | --- | --- |
