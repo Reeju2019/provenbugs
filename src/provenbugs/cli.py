@@ -9,6 +9,7 @@ from pathlib import Path
 from . import repo, reviewers
 from .report import report
 from .sandbox import IMAGE, Docker, Process, Result, SandboxError
+from .site import site
 from .tasks import VERSIONS, Task, load
 
 NO_TEST = Result("invalid", "The reviewer gave no test.")
@@ -108,6 +109,9 @@ def main(arguments: list[str] | None = None) -> int:
     own.add_argument("--all", action="store_true", help="also show findings without a failing test")
     reporter = commands.add_parser("report", help="print the scores as Markdown")
     reporter.add_argument("files", type=Path, nargs="+")
+    page = commands.add_parser("site", help="write a page on which every answer can be opened")
+    page.add_argument("files", type=Path, nargs="+")
+    page.add_argument("--output", type=Path, default=Path("site/index.html"))
     options = parser.parse_args(arguments)
 
     try:
@@ -119,6 +123,11 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == "report":
             sys.stdout.reconfigure(encoding="utf-8")
             print(report(tasks, read(options.files)), end="")
+            return 0
+        if options.command == "site":
+            options.output.parent.mkdir(parents=True, exist_ok=True)
+            options.output.write_text(site(tasks, read(options.files)), encoding="utf-8")
+            print(options.output)
             return 0
         reviewer = None
         if options.command == "run":

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>provenbugs: found is not proven</title>
+<meta name="description" content="How well open AI models find bugs in code changes, and whether they can prove them with a test.">
+<style>
+:root {
+  --page: #f3f5f8; --card: #fff; --ink: #131a24; --soft: #566274; --line: #d8dee7;
+  --bug: #c2410c; --bug-soft: #fde8dc; --ok: #1559b8; --ok-soft: #dfeafa; --faint: #a9b7ca;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #10151d; --card: #19212c; --ink: #e8edf4; --soft: #a0adbf; --line: #2d3947;
+    --bug: #ff9b66; --bug-soft: #43261a; --ok: #82b4ff; --ok-soft: #1a3050; --faint: #55657b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 17px/1.55 system-ui, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: clamp(28px, 6vw, 72px) clamp(16px, 4vw, 40px) 96px; }
+h1 { font-size: clamp(2.3rem, 8vw, 4.6rem); line-height: 1; letter-spacing: -.045em; margin: 0 0 20px; font-weight: 750; }
+h2 { font-size: 1.5rem; letter-spacing: -.02em; line-height: 1.2; margin: 72px 0 8px; }
+h3 { font-size: 1.05rem; margin: 0 0 4px; }
+p { margin: 0 0 14px; max-width: 64ch; }
+.soft { color: var(--soft); }
+a { color: var(--ok); }
+code, pre, .mono { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--ok); outline-offset: 2px; }
+
+.bars { display: grid; gap: 26px; margin-top: 28px; }
+.bar { display: grid; grid-template-columns: 8.5rem 1fr 3.6rem; gap: 3px 12px; align-items: center; font-size: .92rem; }
+.bar h3 { grid-column: 1 / -1; }
+.track { height: 14px; background: color-mix(in srgb, var(--line) 55%, transparent); border-radius: 3px; overflow: hidden; }
+.fill { height: 100%; border-radius: 3px; }
+.located .fill { background: var(--faint); }
+.proven .fill { background: var(--ok); }
+.alarm .fill { background: repeating-linear-gradient(-45deg, var(--bug) 0 5px, color-mix(in srgb, var(--bug) 55%, transparent) 5px 9px); }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+
+.choose { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
+.choose button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; min-height: 44px; padding: 6px 14px; }
+.choose button[aria-pressed=true] { background: var(--ink); color: var(--page); border-color: var(--ink); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: .9rem; margin: 0 0 20px; padding: 0; list-style: none; }
+.key li { display: flex; align-items: center; gap: 8px; }
+.kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 20px 28px; }
+.kinds h3::first-letter { text-transform: uppercase; }
+@media (max-width: 500px) { .bar { grid-template-columns: 6rem 1fr 3.2rem; } }
+.task { width: 100%; display: grid; grid-template-columns: 26px 26px 1fr; gap: 6px; align-items: center; text-align: left;
+  border: 0; border-top: 1px solid var(--line); background: none; padding: 9px 4px; min-height: 44px; font-size: .95rem; }
+.task span:last-child { padding-left: 6px; line-height: 1.3; }
+.task:hover, .task[aria-expanded=true] { background: var(--card); }
+.mark { width: 26px; height: 26px; border-radius: 5px; display: grid; place-items: center; font-weight: 700; font-size: .85rem; border: 1.5px solid var(--line); color: var(--soft); flex: none; }
+.mark.P { background: var(--ok); border-color: var(--ok); color: var(--card); }
+.mark.L { border-color: var(--faint); background: color-mix(in srgb, var(--faint) 35%, transparent); color: var(--ink); }
+.mark.A { background: var(--bug-soft); border-color: var(--bug); color: var(--bug); }
+
+dialog { width: min(1080px, 100%); max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0 auto; border: 0; padding: 0; background: var(--card); color: var(--ink); }
+dialog::backdrop { background: rgb(10 15 22 / .6); }
+.inside { padding: 20px clamp(16px, 4vw, 40px) 60px; }
+.top { position: sticky; top: 0; background: var(--card); display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 12px clamp(16px, 4vw, 40px); border-bottom: 1px solid var(--line); z-index: 1; }
+.top button { border: 1px solid var(--line); background: none; border-radius: 8px; min-height: 44px; min-width: 44px; padding: 0 14px; }
+.top div { display: flex; gap: 8px; }
+.twins { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 24px; }
+@media (max-width: 760px) { .twins { grid-template-columns: 1fr; } }
+.twins > section { min-width: 0; }
+.twins h3 { font-size: 1.2rem; margin-bottom: 10px; }
+pre { margin: 0; overflow-x: auto; font-size: .8rem; line-height: 1.55; background: var(--page); border-radius: 8px; padding: 12px 0; }
+pre span { display: block; padding: 0 14px; width: max-content; min-width: 100%; white-space: pre; }
+pre .add { background: var(--ok-soft); }
+pre .cut { color: var(--soft); }
+pre .bug { background: var(--bug-soft); box-shadow: inset 4px 0 var(--bug); }
+.finding { margin-top: 18px; border-top: 2px solid var(--ink); padding-top: 10px; font-size: .95rem; }
+.finding pre span { white-space: pre-wrap; width: auto; }
+.result { display: grid; gap: 4px; margin: 10px 0 0; font-size: .9rem; }
+.result b { font-weight: 650; }
+.verdict { font-weight: 700; margin: 8px 0 0; }
+.quiet { margin-top: 18px; border-top: 2px solid var(--line); padding-top: 10px; color: var(--soft); }
+details { margin-top: 14px; font-size: .9rem; }
+summary { cursor: pointer; min-height: 32px; }
+details pre { margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Found is not proven</h1>
+  <p id="intro"></p>
+  <p class="soft">Every bug here is real: a test fails with it and passes without it. Every bug also has a correct twin, so a model that complains about everything gains nothing. No AI judges the answers. <a href="https://github.com/Reeju2019/provenbugs">Code and method</a></p>
+
+  <h2>What each model found, and what it could prove</h2>
+  <p class="soft">“Located” means that a finding points at the right lines. “Proven” means that the model’s own test fails with the bug and passes without it.</p>
+  <div class="bars" id="bars"></div>
+
+  <h2>Open any answer</h2>
+  <p class="soft">Each task has two boxes. The left one is the version with the bug, the right one is its correct twin.</p>
+  <div class="choose" id="choose" role="group" aria-label="Model"></div>
+  <ul class="key">
+    <li><span class="mark P">✓</span> bug proven</li>
+    <li><span class="mark L">~</span> only located</li>
+    <li><span class="mark">–</span> nothing found</li>
+    <li><span class="mark A">!</span> false alarm</li>
+  </ul>
+  <div class="kinds" id="kinds"></div>
+</main>
+
+<dialog id="dialog" aria-labelledby="title">
+  <div class="top">
+    <div><button id="previous" aria-label="Previous task">←</button><button id="next" aria-label="Next task">→</button></div>
+    <button id="close">Close</button>
+  </div>
+  <div class="inside" id="inside"></div>
+</dialog>
+
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+const data = JSON.parse(document.getElementById("data").textContent);
+const $ = (id) => document.getElementById(id);
+// Model answers are only ever set as text, never as HTML.
+const el = (tag, name, ...children) => {
+  const node = document.createElement(tag);
+  if (name) node.className = name;
+  node.append(...children);
+  return node;
+};
+const kinds = { boundary: "limits", errors: "error handling", logic: "logic", security: "security", state: "shared state", time: "dates and times" };
+let reviewer = data.reviewers[data.best];
+let open = 0;
+
+$("intro").textContent = data.intro;
+
+for (const r of data.reviewers) {
+  const box = el("div", "bar", el("h3", "", r.name));
+  for (const [kind, label] of [["located", "Located"], ["proven", "Proven"], ["alarm", "False alarms"]]) {
+    const fill = el("div", "fill");
+    fill.style.width = `${(100 * r[kind]) / r.total}%`;
+    box.append(el("span", "soft", label), el("div", `${kind}`, el("div", "track", fill)), el("span", "number", `${r[kind]}/${r.total}`));
+  }
+  $("bars").append(box);
+  const button = el("button", "", r.name);
+  button.onclick = () => { reviewer = r; show(); };
+  $("choose").append(button);
+}
+
+const marks = { P: "✓", L: "~", A: "!", N: "–" };
+const words = { P: "bug proven", L: "bug only located", A: "false alarm on the twin", N: "nothing found" };
+function mark(kind) {
+  const node = el("span", `mark ${kind}`, marks[kind]);
+  node.title = words[kind];
+  return node;
+}
+
+function show() {
+  [...$("choose").children].forEach((b, i) => b.setAttribute("aria-pressed", data.reviewers[i] === reviewer));
+  $("kinds").replaceChildren(...Object.entries(kinds).map(([kind, name]) => {
+    const group = el("section", "", el("h3", "", name));
+    data.tasks.forEach((task, i) => {
+      const result = reviewer.results[task.id];
+      if (task.category !== kind || !result) return;
+      const row = el("button", "task", mark(result.bad.mark), mark(result.good.mark), el("span", "", task.title));
+      row.setAttribute("aria-label", `${task.title}: ${words[result.bad.mark]}, twin: ${words[result.good.mark]}`);
+      row.onclick = () => { open = i; detail(); $("dialog").showModal(); };
+      group.append(row);
+    });
+    return group;
+  }));
+}
+
+function diff(lines) {
+  return el("pre", "mono", ...lines.map(([kind, text]) => el("span", kind, text || " ")));
+}
+const passed = { pass: "passes", assert: "fails", crash: "fails with an error", timeout: "never ends", invalid: "is broken" };
+
+function version(task, name) {
+  const { findings, answers } = reviewer.results[task.id][name];
+  const part = el("section", "", el("h3", "", name === "bad" ? "With the bug" : "Correct twin"), diff(task[name]));
+  if (!findings.length) part.append(el("p", "quiet", `${reviewer.name} reported nothing here.`));
+  for (const f of findings) {
+    const box = el("div", "finding", el("p", "", el("b", "", `Line ${f.line}. `), f.problem));
+    if (f.proof) box.append(diff(f.proof.split("\n").map((line) => ["", line])));
+    const said = (v) => `${passed[f[`on_${v}`]]}${f[`why_${v}`] ? ` (${f[`why_${v}`]})` : ""}`;
+    box.append(el("div", "result", el("div", "", "Its test, with the bug: ", el("b", "", said("bad"))), el("div", "", "Its test, on the twin: ", el("b", "", said("good")))));
+    const text = name === "good" ? "False alarm: this version is correct."
+      : f.proven ? "Proven: the test shows exactly this bug."
+      : f.near ? "Right place, but no proof." : "Wrong place, and no proof.";
+    box.append(el("p", "verdict", text));
+    part.append(box);
+  }
+  if (answers.length > 1) {
+    const all = el("details", "", el("summary", "", `All ${answers.length} answers, before and after it saw its test results`));
+    answers.forEach((a) => all.append(diff(a.split("\n").map((line) => ["", line]))));
+    part.append(all);
+  }
+  return part;
+}
+
+function detail() {
+  const task = data.tasks[open];
+  const title = el("h2", "", task.title);
+  title.id = "title";
+  title.style.marginTop = "12px";
+  $("inside").replaceChildren(title, el("p", "", task.description), el("p", "", el("b", "", "The bug: "), task.bug),
+    el("p", "soft", `Answers of ${reviewer.name}`), el("div", "twins", version(task, "bad"), version(task, "good")));
+  $("dialog").scrollTop = 0;
+}
+function step(by) {
+  const n = data.tasks.length;
+  do open = (open + by + n) % n; while (!reviewer.results[data.tasks[open].id]);
+  detail();
+}
+$("previous").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("close").onclick = () => $("dialog").close();
+show();
+</script>
+</body>
+</html>

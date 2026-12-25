@@ -11,6 +11,7 @@ from provenbugs import cli, reviewers
 from provenbugs.reviewers import parse
 from provenbugs.sandbox import Process
 from provenbugs.score import Comparison, Rate, compare, pairs, score
+from provenbugs.site import site
 from provenbugs.tasks import load
 
 TASKS = Path(__file__).parent.parent / "tasks"
@@ -98,6 +99,13 @@ def test_from_review_to_report(ollama, tmp_path, capsys):
     assert "| 02-retry | – ! |" in text
     assert "pretend: 1." in text
 
+    page = tmp_path / "site" / "index.html"
+    assert cli.main([*common, "site", str(output), "--output", str(page)]) == 0
+    html = page.read_text(encoding="utf-8")
+    data = html.split('id="data">')[1].split("</script>")[0]
+    (reviewer,) = json.loads(data)["reviewers"]
+    assert (reviewer["proven"], reviewer["alarm"], reviewer["total"]) == (1, 1, 2)
+
 
 def test_the_steps_come_before_the_findings(ollama):
     task = load(TASKS)[0]
@@ -173,6 +181,24 @@ def test_the_range_of_a_rate():
     low, high = Rate(12, 24).interval
     assert low == pytest.approx(0.314, abs=0.001)
     assert high == pytest.approx(0.686, abs=0.001)
+
+
+def test_an_answer_cannot_break_out_of_the_page():
+    task = load(TASKS)[0]
+    evil = {"line": 1, "problem": "</script><script>alert(1)</script>", "proof": ""}
+    evil |= {"on_bad": "invalid", "on_good": "invalid"}
+    records = [
+        {
+            "reviewer": "evil",
+            "task": task.id,
+            "version": version,
+            "pressure": False,
+            "tokens_out": 1,
+            "findings": [evil],
+        }
+        for version in ("bad", "good")
+    ]
+    assert "<script>alert" not in site([task], records)
 
 
 def test_comparing_two_ways():

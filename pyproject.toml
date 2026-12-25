@@ -20,6 +20,9 @@ provenbugs = "provenbugs.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+provenbugs = ["site.html"]
+
 [tool.ruff]
 line-length = 100
 extend-exclude = ["tasks"]
