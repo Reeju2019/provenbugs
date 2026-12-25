@@ -3,7 +3,7 @@
 import json
 from importlib.resources import files
 
-from .report import in_order
+from .report import first_and_last, in_order
 from .score import Rate, near_bug, pairs, proven, score
 from .tasks import Task
 
@@ -19,10 +19,12 @@ def site(tasks: list[Task], records: list[dict]) -> str:
         raise ValueError("no answers of a model in these files")
     reviewers = [_reviewer(tasks, name, reviews) for name, reviews in groups.items()]
     best = max(range(len(reviewers)), key=lambda i: reviewers[i]["solved"][0])
+    changes = [_change(tasks, r) for r in groups.values() if r[0]["style"] == "feedback"]
     data = {
-        "intro": _intro(reviewers[best]),
+        "intro": _intro(reviewers, reviewers[best]),
         "best": best,
         "reviewers": reviewers,
+        "changes": changes,
         "tasks": [_task(task) for task in tasks],
     }
     # "<" would let a model's answer end the script element.
@@ -31,13 +33,29 @@ def site(tasks: list[Task], records: list[dict]) -> str:
     return page.replace("/*DATA*/", text)
 
 
-def _intro(best: dict) -> str:
+def _intro(reviewers: list[dict], best: dict) -> str:
+    plain = [r for r in reviewers if r["style"] == "plain"] or reviewers
+
+    def span(key: str) -> str:
+        low, *_, high = sorted(r[key][0] for r in [*plain, *plain])
+        return str(low) if low == high else f"{low} to {high}"
+
+    models = len({r["model"] for r in reviewers})
+    who = "One open model" if models == 1 else f"{models} open models"
     return (
-        f"Of the open models tested here, {best['name']} solved the most pairs:"
-        f" {best['solved'][0]} of {best['total']}. It pointed at {best['located'][0]} bugs, but"
-        f" could prove only {best['proven'][0]} with a test of its own, and it complained about"
-        f" {best['alarm'][0]} correct versions."
+        f"{who} looked for {best['total']} bugs in small code changes. Asked once, a model pointed"
+        f" at {span('located')} of them, and proved {span('proven')} with a test of its own. The"
+        f" best result is {best['solved'][0]} solved pairs, by {best['name']}."
     )
+
+
+def _change(tasks: list[Task], reviews: list[dict]) -> dict:
+    """Return the scores before and after a model saw what its own tests did."""
+    both = [score(results.values()) for results in first_and_last(tasks, reviews)]
+    keys = {"proven": "proven", "alarm": "false_alarm", "solved": "solved"}
+    return {"model": reviews[0]["reviewer"].split(" + ")[0]} | {
+        key: [getattr(s, name).hits for s in both] for key, name in keys.items()
+    }
 
 
 def _reviewer(tasks: list[Task], name: str, records: list[dict]) -> dict:
@@ -67,6 +85,8 @@ def _reviewer(tasks: list[Task], name: str, records: list[dict]) -> dict:
         }
     return {
         "name": name,
+        "model": name.split(" + ")[0],
+        "style": records[0]["style"],
         "total": len(results),
         "solved": _bar(total.solved),
         "proven": _bar(total.proven),

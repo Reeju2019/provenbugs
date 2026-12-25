@@ -93,18 +93,23 @@ def _with_chance(rows: list[tuple[str, Comparison]]) -> list[str]:
     ]
 
 
+def first_and_last(tasks: list[Task], reviews: list[dict]) -> tuple[dict, dict]:
+    """Return the results before and after a model saw what its own tests did."""
+    # If the first answer was not readable, there was no second one.
+    first = [
+        r | {"findings": r["first"], "error": r["error"] if len(r["answers"]) == 1 else ""}
+        for r in reviews
+    ]
+    return pairs(tasks, first), pairs(tasks, reviews)
+
+
 def _corrections(tasks: list[Task], normal: dict) -> str:
     """Compare the first and the last answer of the same review."""
     rows = []
     for name, reviews in normal.items():
         if any(r["style"] != "feedback" for r in reviews):
             continue
-        # If the first answer was not readable, there was no second one.
-        first = [
-            r | {"findings": r["first"], "error": r["error"] if len(r["answers"]) == 1 else ""}
-            for r in reviews
-        ]
-        before, after = pairs(tasks, first), pairs(tasks, reviews)
+        before, after = first_and_last(tasks, reviews)
         cells = []
         for key in ("solved", "proven", "false_alarm"):
             old, new = (sum(getattr(p, key) for p in x.values()) for x in (before, after))

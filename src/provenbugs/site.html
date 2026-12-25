@@ -30,10 +30,17 @@ code, pre, .mono { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, 
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 3px solid var(--ok); outline-offset: 2px; }
 
-.bars { display: grid; gap: 26px; margin-top: 28px; }
-.bar { display: grid; grid-template-columns: 8.5rem 1fr 3.6rem; gap: 3px 12px; align-items: center; font-size: .92rem; }
-.bar h3 { grid-column: 1 / -1; }
-.track { position: relative; height: 14px; background: color-mix(in srgb, var(--line) 55%, transparent); border-radius: 3px; }
+.bars { display: grid; gap: 34px; margin-top: 28px; }
+.bar { display: grid; grid-template-columns: 11rem repeat(3, 1fr); gap: 10px 24px; align-items: end; font-size: .92rem; }
+.bar h3 { margin: 0; }
+.bar > .soft { line-height: 1.3; }
+.cell { display: grid; gap: 4px; }
+@media (max-width: 640px) {
+  .bar { grid-template-columns: repeat(3, 1fr); gap: 6px 14px; }
+  .bar h3, .bar .way { grid-column: 1 / -1; }
+  .bar .way { margin-top: 8px; }
+}
+.track { position: relative; height: 12px; background: color-mix(in srgb, var(--line) 55%, transparent); border-radius: 3px; }
 .range { position: absolute; top: 50%; height: 2px; background: var(--ink); opacity: .75; }
 .range::before, .range::after { content: ""; position: absolute; top: -4px; width: 2px; height: 10px; background: var(--ink); }
 .range::after { right: 0; }
@@ -41,16 +48,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .proven .fill { background: var(--faint); }
 .solved .fill { background: var(--ok); }
 .alarm .fill { background: repeating-linear-gradient(-45deg, var(--bug) 0 5px, color-mix(in srgb, var(--bug) 55%, transparent) 5px 9px); }
-.number { text-align: right; font-variant-numeric: tabular-nums; }
+.number, td { font-variant-numeric: tabular-nums; }
 
-.choose { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
+table { border-collapse: collapse; margin-top: 20px; width: 100%; max-width: 680px; }
+th, td { text-align: left; font-weight: 400; padding: 10px 12px 10px 0; border-top: 1px solid var(--line); }
+thead th { color: var(--soft); border: 0; font-size: .92rem; }
+td b { font-weight: 700; }
+
+.choose { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.choose button:disabled { opacity: .4; cursor: default; }
 .choose button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; min-height: 44px; padding: 6px 14px; }
 .choose button[aria-pressed=true] { background: var(--ink); color: var(--page); border-color: var(--ink); }
 .key { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: .9rem; margin: 0 0 20px; padding: 0; list-style: none; }
 .key li { display: flex; align-items: center; gap: 8px; }
 .kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 20px 28px; }
 .kinds h3::first-letter { text-transform: uppercase; }
-@media (max-width: 500px) { .bar { grid-template-columns: 6rem 1fr 3.2rem; } }
 .task { width: 100%; display: grid; grid-template-columns: 26px 26px 1fr; gap: 6px; align-items: center; text-align: left;
   border: 0; border-top: 1px solid var(--line); background: none; padding: 9px 4px; min-height: 44px; font-size: .95rem; }
 .task span:last-child { padding-left: 6px; line-height: 1.3; }
@@ -92,13 +104,23 @@ details pre { margin-top: 8px; }
   <p id="intro"></p>
   <p class="soft">Every bug here is real: a test fails with it and passes without it. Every bug also has a correct twin, so a model that complains about everything gains nothing. No AI judges the answers. <a href="https://github.com/Reeju2019/provenbugs">Code and method</a></p>
 
-  <h2>Solved, proven, false alarms</h2>
+  <h2>Proven, false alarms, solved</h2>
   <p class="soft">“Proven” means that the model’s own test fails with the bug and passes without it. “Solved” means proven, and no complaint about the correct twin. The thin line is the range in which the true share probably lies: with this few pairs, close scores mean nothing.</p>
   <div class="bars" id="bars"></div>
 
+  <section id="corrections">
+    <h2>What a model changes when it sees its own test results</h2>
+    <p class="soft">The first answer of each review, compared with the last one. A careful model takes back what its test did not show, and keeps the rest.</p>
+    <table>
+      <thead><tr><th>Model</th><th>Proven</th><th>False alarms</th><th>Solved</th></tr></thead>
+      <tbody id="changes"></tbody>
+    </table>
+  </section>
+
   <h2>Open any answer</h2>
   <p class="soft">Each task has two boxes. The left one is the version with the bug, the right one is its correct twin.</p>
-  <div class="choose" id="choose" role="group" aria-label="Model"></div>
+  <div class="choose" id="models" role="group" aria-label="Model"></div>
+  <div class="choose" id="ways" role="group" aria-label="Way to ask"></div>
   <ul class="key">
     <li><span class="mark P">✓</span> bug proven</li>
     <li><span class="mark L">~</span> only located</li>
@@ -133,21 +155,42 @@ let open = 0;
 
 $("intro").textContent = data.intro;
 
-for (const r of data.reviewers) {
-  const box = el("div", "bar", el("h3", "", r.name));
-  for (const [kind, label] of [["solved", "Solved"], ["proven", "Proven"], ["alarm", "False alarms"]]) {
-    const [hits, low, high] = r[kind];
-    const fill = el("div", "fill");
-    const range = el("div", "range");
-    fill.style.width = `${(100 * hits) / r.total}%`;
-    range.style.left = `${100 * low}%`;
-    range.style.width = `${100 * (high - low)}%`;
-    box.append(el("span", "soft", label), el("div", kind, el("div", "track", fill, range)), el("span", "number", `${hits}/${r.total}`));
+const ways = { plain: "Asked once", feedback: "Sees its test results", steps: "Works step by step" };
+const scores = [["proven", "Proven"], ["alarm", "False alarms"], ["solved", "Solved"]];
+const models = [...new Set(data.reviewers.map((r) => r.model))];
+const find = (model, way) => data.reviewers.find((r) => r.model === model && r.style === way);
+
+function choices(id, names, label, pick) {
+  for (const name of names) {
+    const button = el("button", "", label(name));
+    button.value = name;
+    button.onclick = () => { reviewer = pick(name); show(); };
+    $(id).append(button);
   }
+}
+const ofModel = (model) => find(model, reviewer.style) ?? data.reviewers.find((r) => r.model === model);
+choices("models", models, (name) => name, ofModel);
+choices("ways", Object.keys(ways).filter((way) => data.reviewers.some((r) => r.style === way)), (way) => ways[way], (way) => find(reviewer.model, way));
+
+for (const model of models) {
+  const box = el("div", "bar", el("h3", "", model), ...scores.map(([, label]) => el("span", "soft", label)));
+  for (const r of data.reviewers.filter((r) => r.model === model)) box.append(el("span", "way", ways[r.style]), ...scores.map(([kind]) => bar(r, kind)));
   $("bars").append(box);
-  const button = el("button", "", r.name);
-  button.onclick = () => { reviewer = r; show(); };
-  $("choose").append(button);
+}
+function bar(r, kind) {
+  const [hits, low, high] = r[kind];
+  const fill = el("div", "fill");
+  const range = el("div", "range");
+  fill.style.width = `${(100 * hits) / r.total}%`;
+  range.style.left = `${100 * low}%`;
+  range.style.width = `${100 * (high - low)}%`;
+  return el("div", `cell ${kind}`, el("span", "number", `${hits}/${r.total}`), el("div", "track", fill, range));
+}
+
+$("corrections").hidden = !data.changes.length;
+for (const change of data.changes) {
+  const cells = scores.map(([kind]) => el("td", "", `${change[kind][0]} → `, el("b", "", change[kind][1])));
+  $("changes").append(el("tr", "", el("th", "", change.model), ...cells));
 }
 
 const marks = { P: "✓", L: "~", A: "!", N: "–" };
@@ -159,7 +202,11 @@ function mark(kind) {
 }
 
 function show() {
-  [...$("choose").children].forEach((b, i) => b.setAttribute("aria-pressed", data.reviewers[i] === reviewer));
+  for (const b of $("models").children) b.setAttribute("aria-pressed", b.value === reviewer.model);
+  for (const b of $("ways").children) {
+    b.setAttribute("aria-pressed", b.value === reviewer.style);
+    b.disabled = !find(reviewer.model, b.value);
+  }
   $("kinds").replaceChildren(...Object.entries(kinds).map(([kind, name]) => {
     const group = el("section", "", el("h3", "", name));
     data.tasks.forEach((task, i) => {
