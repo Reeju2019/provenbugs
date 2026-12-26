@@ -3,8 +3,9 @@
 import json
 import socket
 import threading
+import time
 import urllib.error
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from provenbugs.runs import read
 from provenbugs.sandbox import Process
 from provenbugs.score import Rate, pairs, score
 from provenbugs.site import site
+from provenbugs.tasks import Change
 
 FOLDER = Path(__file__).parent.parent / "tasks"
 PROOF = "from paging import last_page\nassert last_page(10, 10) == 1"
@@ -78,13 +80,41 @@ class Model(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def ollama(monkeypatch):
-    server = HTTPServer(("127.0.0.1", 0), Model)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
     monkeypatch.setattr(reviewers.Ollama.__init__, "__defaults__", ("plain", address))
     yield
     server.shutdown()
     server.server_close()
+
+
+def test_slow_answer_leaves_out_only_one_file(ollama, monkeypatch, capsys):
+    changes = [
+        Change("Update", "", name, "x = 1", "x = 2", {name: b"x = 2\n"})
+        for name in ("a.py", "b.py", "c.py")
+    ]
+    monkeypatch.setattr(cli.repo, "changes", lambda folder, base: (changes, []))
+
+    def answer(self):
+        question = self.rfile.read(int(self.headers["Content-Length"]))
+        if b"b.py" in question:
+            time.sleep(1)
+            return
+        self.answer({"message": {"content": '{"findings": []}'}})
+
+    monkeypatch.setattr(Model, "do_POST", answer)
+    assert cli.main(["--no-sandbox", "review", "ollama:pretend", "--timeout", "0.005"]) == 2
+    text = capsys.readouterr().out
+    assert "Not reviewed: b.py: the model timed out" in text
+    assert "Files reviewed: 2. Findings: 0." in text
+
+
+@pytest.mark.parametrize("minutes", ["0", "-1", "nan", "inf", "1e100"])
+def test_review_timeout_must_be_in_range(minutes):
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["review", "ollama:pretend", "--timeout", minutes])
+    assert caught.value.code == 2
 
 
 @pytest.mark.parametrize("endpoint", ["tags", "chat"])

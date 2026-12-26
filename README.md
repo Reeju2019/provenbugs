@@ -110,6 +110,8 @@ src/shop/paging.py:16: The function returns an incorrect page number when the to
 
 Most files took between one and a half and five minutes on GitHub's computers, which have no graphics card. In 2 of those 12 reviews the model went round in circles for about 17 minutes and never finished its answer. `review` then says that the file was not reviewed, and `--style plain` is worth a try.
 
+Use `--timeout 5` to wait up to five minutes for each model answer (default 30). Fractional minutes are allowed. If an answer times out, `review` lists the file under `Not reviewed` and continues with the next file. If it cannot connect to Ollama, it stops.
+
 It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name an image that has them, and pytest, with `--image`.
 
 **Run the benchmark.** Without a graphics card, one model needs between half an hour and a night:
