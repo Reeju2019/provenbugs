@@ -4,11 +4,12 @@ import json
 import socket
 import threading
 import urllib.error
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from helpers import TASKS, finding, record
+from test_repo import git  # noqa: F401
 
 from provenbugs import cli, reviewers, sandbox
 from provenbugs.runs import read
@@ -78,7 +79,7 @@ class Model(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def ollama(monkeypatch):
-    server = HTTPServer(("127.0.0.1", 0), Model)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
     monkeypatch.setattr(reviewers.Ollama.__init__, "__defaults__", ("plain", address))
@@ -119,6 +120,48 @@ def test_ollama_http_errors(ollama, monkeypatch, method, status, expected):
         assert "ollama pull pretend:8b" in str(caught.value)
     else:
         assert caught.value.code == status
+
+
+def test_a_slow_answer_leaves_out_only_that_file(
+    ollama,
+    git,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    capsys,
+):
+    files = [tmp_path / f"{name}.py" for name in "abc"]
+    for file in files:
+        file.write_text("x = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    for file in files:
+        file.write_text("x = 2\n")
+    release = threading.Event()
+
+    def answer_b_too_late(self):
+        question = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if "The file b.py" in question:
+            release.wait(30)
+            return
+        self.answer({"message": {"content": '{"findings": []}'}})
+
+    monkeypatch.setattr(Model, "do_POST", answer_b_too_late)
+    args = ["--no-sandbox", "review", "ollama:pretend", "--repo", str(tmp_path)]
+    try:
+        # Three seconds: enough for the quick answers, also on a busy computer.
+        assert cli.main([*args, "--timeout", "0.05"]) == 2
+    finally:
+        release.set()
+    text = capsys.readouterr().out
+    assert "Not reviewed: b.py: the model took longer than the time limit" in text
+    assert "Files reviewed: 2. Findings: 0." in text
+
+
+@pytest.mark.parametrize("minutes", ["0", "-1", "nan", "inf", "1e300", "soon"])
+def test_the_timeout_must_be_a_usable_number(minutes, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["review", "ollama:pretend", f"--timeout={minutes}"])
+    assert "--timeout" in capsys.readouterr().err
 
 
 def test_missing_model_is_an_actionable_cli_error(ollama, monkeypatch, tmp_path, capsys):

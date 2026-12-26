@@ -107,7 +107,7 @@ def review(folder, monkeypatch):
                 ]
             )
 
-    monkeypatch.setattr(reviewers, "create", lambda name, style: Reviewer())
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Reviewer())
     return lambda *more: cli.main(
         ["--no-sandbox", "review", "ollama:any", "--repo", str(folder), *more]
     )
@@ -146,7 +146,7 @@ def test_a_server_error_leaves_out_only_the_affected_file(folder, git, monkeypat
                 raise HTTPError("http://localhost", 500, "Out of memory", {}, None)
             return reviewers.Review()
 
-    monkeypatch.setattr(reviewers, "create", lambda name, style: Intermittent())
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Intermittent())
     assert cli.main(["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]) == 2
     text = capsys.readouterr().out
     assert seen == ["a.py", "b.py", "src/maths/half.py"]
@@ -163,7 +163,7 @@ def test_an_unreachable_reviewer_stops_at_the_first_file(folder, monkeypatch, ca
             seen.append(change.file)
             raise URLError("connection refused")
 
-    monkeypatch.setattr(reviewers, "create", lambda name, style: Offline())
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Offline())
     assert cli.main(["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]) == 2
     assert seen == ["a.py"]
     assert "connection refused" in capsys.readouterr().err
@@ -174,7 +174,7 @@ def test_an_answer_that_never_ends_is_not_silence(folder, monkeypatch, capsys):
         def review(self, change, pressure, box):
             return reviewers.Review(error="unusable answer")
 
-    monkeypatch.setattr(reviewers, "create", lambda name, style: Lost())
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Lost())
     assert cli.main(["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]) == 2
     text = capsys.readouterr().out
     assert "Files reviewed: 0. Findings: 0." in text

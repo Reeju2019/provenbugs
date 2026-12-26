@@ -110,6 +110,8 @@ src/shop/paging.py:16: The function returns an incorrect page number when the to
 
 Most files took between one and a half and five minutes on GitHub's computers, which have no graphics card. In 2 of those 12 reviews the model went round in circles for about 17 minutes and never finished its answer. `review` then says that the file was not reviewed, and `--style plain` is worth a try.
 
+`review` waits up to 30 minutes for each answer of the model. A file whose answer takes longer is listed as not reviewed, and the review goes on. Change the limit with `--timeout MINUTES`.
+
 It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name an image that has them, and pytest, with `--image`.
 
 **Run the benchmark.** Without a graphics card, one model needs between half an hour and a night:
