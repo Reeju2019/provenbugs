@@ -1,4 +1,5 @@
 import subprocess
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -118,6 +119,41 @@ def test_code_that_does_not_load_is_not_a_bug(folder, review, capsys):
     assert "Loses the rest." not in text
     assert "half.py: cannot be imported in the sandbox (ModuleNotFoundError" in text
     assert "--image" in text
+
+
+def test_a_server_error_leaves_out_only_the_affected_file(folder, git, monkeypatch, capsys):
+    git("rm", "-qf", "long.py")
+    write(folder, {"a.py": NEW, "b.py": NEW})
+    seen = []
+
+    class Intermittent:
+        def review(self, change, pressure, box):
+            seen.append(change.file)
+            if change.file == "b.py":
+                raise HTTPError("http://localhost", 500, "Out of memory", {}, None)
+            return reviewers.Review()
+
+    monkeypatch.setattr(reviewers, "create", lambda name, style: Intermittent())
+    assert cli.main(["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]) == 2
+    text = capsys.readouterr().out
+    assert seen == ["a.py", "b.py", "src/maths/half.py"]
+    assert "Not reviewed: b.py: HTTP Error 500: Out of memory" in text
+    assert "Files reviewed: 2. Findings: 0." in text
+
+
+def test_an_unreachable_reviewer_stops_at_the_first_file(folder, monkeypatch, capsys):
+    write(folder, {"a.py": NEW})
+    seen = []
+
+    class Offline:
+        def review(self, change, pressure, box):
+            seen.append(change.file)
+            raise URLError("connection refused")
+
+    monkeypatch.setattr(reviewers, "create", lambda name, style: Offline())
+    assert cli.main(["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]) == 2
+    assert seen == ["a.py"]
+    assert "connection refused" in capsys.readouterr().err
 
 
 def test_an_answer_that_never_ends_is_not_silence(folder, monkeypatch, capsys):
