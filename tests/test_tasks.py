@@ -1,8 +1,32 @@
+from pathlib import Path
+from shutil import copytree
+
 import pytest
 from helpers import TASKS
 
 from provenbugs.sandbox import Process
-from provenbugs.tasks import Change
+from provenbugs.tasks import Change, load
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("category =", "kind =", "missing category.*unknown kind"),
+        ('file = "paging.py"', "", "missing file"),
+        ("bug =", "hidden_test =", "unknown hidden_test"),
+        ('category = "', "category = ", "task.toml"),
+        ('"boundary"', '"bounday"', "category.*bounday"),
+        ('"change"', '"both"', "needs.*both"),
+        ('"paging.py"', "42", "file.*string"),
+    ],
+)
+def test_invalid_task_names_the_pair(tmp_path, old, new, problem):
+    source = Path(__file__).parent.parent / "tasks" / "01-last-page"
+    pair = copytree(source, tmp_path / "49-mine")
+    path = pair / "task.toml"
+    path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"^49-mine: .*{problem}"):
+        load(tmp_path)
 
 
 @pytest.mark.parametrize("task", TASKS, ids=lambda task: task.id)
