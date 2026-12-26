@@ -106,7 +106,7 @@ src/shop/paging.py:16: The function returns an incorrect page number when the to
     assert last_page(20, 10) == 2
 ```
 
-**What to expect:** in the benchmark, qwen3.5:9b asked in this way proved 17 of 48 bugs, and after the filter it still complained about 4 of 48 correct changes. The `review` command itself was tried on the first six pairs: it proved 4 of the 6 bugs and raised no false alarm. So silence does not mean that your code is right.
+**What to expect:** in the benchmark, qwen3.5:9b asked in this way proved 17 of 48 bugs, and after the filter it still complained about 4 of 48 correct changes. The `review` command itself was tried on the first six pairs: it proved 4 of the 6 bugs, and raised no false alarm in the 4 correct changes that it finished. So silence does not mean that your code is right.
 
 Most files took between one and a half and five minutes on GitHub's computers, which have no graphics card. In 2 of those 12 reviews the model went round in circles for about 17 minutes and never finished its answer. `review` then says that the file was not reviewed, and `--style plain` is worth a try.
 
