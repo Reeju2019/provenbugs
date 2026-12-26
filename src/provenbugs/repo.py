@@ -29,7 +29,12 @@ def changes(folder: Path, base: str) -> tuple[list[Change], list[str]]:
     changed += _names(folder, "ls-files", "--others", "--exclude-standard")
     found, left_out = [], []
     for name in sorted(set(changed)):
-        if not name.endswith(".py") or _is_test(name) or name not in files:
+        if not name.endswith(".py") or _is_test(name):
+            continue
+        if name not in files:
+            path = folder / name
+            if path.is_file() and not path.is_symlink():
+                left_out.append(f"{name}: too large for the review file budget")
             continue
         before = subprocess.run(
             ["git", "-C", str(folder), "show", f"{start}:{name}"], capture_output=True

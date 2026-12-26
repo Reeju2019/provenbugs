@@ -132,6 +132,12 @@ def test_an_answer_that_never_ends_is_not_silence(folder, monkeypatch, capsys):
     assert "half.py: the model did not finish its answer, try --style plain" in text
 
 
+def test_file_above_the_read_limit_is_reported(folder, git, capsys):
+    write(folder, {"long.py": b"#" * (repo.MAX_FILE + 1)})
+    assert cli.main(["--no-sandbox", "review", "silent", "--repo", str(folder)]) == 2
+    assert "long.py: too large" in capsys.readouterr().out
+
+
 def test_silence_means_that_everything_was_reviewed(folder, git, capsys):
     command = ["--no-sandbox", "review", "silent", "--repo", str(folder)]
     # long.py is too long for a model.
