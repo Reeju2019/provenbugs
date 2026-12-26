@@ -22,11 +22,15 @@ class Model(BaseHTTPRequestHandler):
     """Finds the bug in the first task and has nothing but bad ideas about the second."""
 
     def do_GET(self):
-        self.answer({"models": [
-            {"name": "pretend", "digest": "0123456789abcdef"},
-            {"name": "llama3:latest", "digest": "abcdef1234567890"},
-            {"name": "localhost:5000/llama3:latest", "digest": "1234567890abcdef"},
-        ]})
+        self.answer(
+            {
+                "models": [
+                    {"name": "pretend", "digest": "0123456789abcdef"},
+                    {"name": "llama3:latest", "digest": "abcdef1234567890"},
+                    {"name": "localhost:5000/llama3:latest", "digest": "1234567890abcdef"},
+                ]
+            }
+        )
 
     def do_POST(self):
         question = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
