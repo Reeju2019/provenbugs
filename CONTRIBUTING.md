@@ -26,11 +26,14 @@ A good pair:
 - needs only Python itself, and shows its bug in a short test
 - is code that you wrote yourself, without names or data of real people
 
-Then prove it:
+Prove just the new pair by number or full folder name. Repeat `--task` to check several pairs.
 
 ```bash
-provenbugs check
+provenbugs --task 49 check
+provenbugs --task 14 --task 49-my-pair check
 ```
+
+Run `provenbugs check` to prove all pairs.
 
 A new pair changes the scores, so all models have to run again on it. Pairs are therefore collected and added together, not one at a time.
 
