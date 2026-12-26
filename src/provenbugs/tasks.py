@@ -84,13 +84,40 @@ def _new_lines(old: str, new: str) -> set[int]:
     return found
 
 
+def _facts(path: Path) -> dict[str, str]:
+    """Check task.toml before using its file name or passing its fields to Task."""
+    try:
+        facts = tomllib.loads(_read(path / "task.toml"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise ValueError(f"{path.name}: invalid task.toml: {error}") from error
+
+    fields = {"title", "description", "file", "category", "needs", "bug"}
+    problems = [f"missing {key}" for key in sorted(fields - facts.keys())]
+    problems += [f"unknown {key}" for key in sorted(facts.keys() - fields)]
+    for key, value in facts.items():
+        if not isinstance(value, str):
+            problems.append(f"{key} must be a string")
+    if problems:
+        raise ValueError(f"{path.name}: {', '.join(problems)}")
+
+    for key, allowed in (
+        ("category", ("boundary", "errors", "logic", "security", "state", "time")),
+        ("needs", ("change", "file")),
+    ):
+        if facts[key] not in allowed:
+            raise ValueError(
+                f"{path.name}: {key} {facts[key]!r} is not one of {', '.join(allowed)}"
+            )
+    return facts
+
+
 def load(folder: Path) -> list[Task]:
     """Read every task folder in order of its name."""
     tasks = []
     for path in sorted(folder.iterdir()):
         if not (path / "task.toml").is_file():
             continue
-        facts = tomllib.loads(_read(path / "task.toml"))
+        facts = _facts(path)
         versions = {v: _read(path / v / facts["file"]) for v in ("before", "good", "bad")}
         hidden_test = _read(path / "hidden_test.py")
         tasks.append(Task(id=path.name, hidden_test=hidden_test, **facts, **versions))
