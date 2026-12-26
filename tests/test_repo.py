@@ -38,6 +38,16 @@ def folder(tmp_path, git):
     return tmp_path
 
 
+@pytest.mark.parametrize("name", ["shop_test.py", "test/helpers.py", "pkg/test/util.py"])
+def test_pytest_suffix_and_test_directories_are_skipped(name):
+    assert repo._is_test(name)
+
+
+@pytest.mark.parametrize("name", ["contest.py", "latest.py", "pkg/tester/shop.py"])
+def test_similar_source_names_are_reviewed(name):
+    assert not repo._is_test(name)
+
+
 def test_changes_come_from_git(folder):
     (change,), left_out = repo.changes(folder, "main")
     assert change.file == "src/maths/half.py"
