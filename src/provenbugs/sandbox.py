@@ -85,13 +85,26 @@ class Docker:
         if image == IMAGE:
             recipe = package_files("provenbugs").joinpath("Dockerfile").read_bytes()
             self._prepare(["build", "-q", "-t", image, "-"], recipe)
-        elif subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
-            self._prepare(["pull", image])
+        else:
+            try:
+                done = subprocess.run(["docker", "image", "inspect", image], capture_output=True)
+            except FileNotFoundError as error:
+                raise SandboxError("Docker is not installed. Install and start Docker.") from error
+            if done.returncode:
+                self._prepare(["pull", image])
 
     def _prepare(self, command: list[str], data: bytes = b"") -> None:
-        done = subprocess.run(["docker", *command], input=data, capture_output=True)
+        try:
+            done = subprocess.run(["docker", *command], input=data, capture_output=True)
+        except FileNotFoundError as error:
+            raise SandboxError("Docker is not installed. Install and start Docker.") from error
         if done.returncode:
-            raise SandboxError(done.stderr.decode(errors="replace").strip())
+            detail = done.stderr.decode(errors="replace").strip()
+            raise SandboxError(
+                "Docker could not prepare the sandbox. "
+                "Check that Docker is installed and running.\n"
+                f"{detail}"
+            )
 
     def run(self, change: Change, test: str) -> Result:
         name = f"provenbugs-{secrets.token_hex(6)}"

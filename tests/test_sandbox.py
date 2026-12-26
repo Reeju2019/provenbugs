@@ -10,6 +10,31 @@ from provenbugs.sandbox import Docker, Process, SandboxError
 HALF = project({"half.py": "def half(n):\n    return 10 / n\n"})
 
 
+@pytest.mark.parametrize("image", [sandbox.IMAGE, "custom-image"])
+def test_missing_docker_says_how_to_install_it(image, monkeypatch):
+    def missing(*args, **kwargs):
+        # Windows does not include the executable name in this error.
+        raise FileNotFoundError("The system cannot find the file specified")
+
+    monkeypatch.setattr(sandbox.subprocess, "run", missing)
+    with pytest.raises(SandboxError, match="Docker is not installed. Install and start Docker"):
+        Docker(image)
+
+
+@pytest.mark.parametrize("image", [sandbox.IMAGE, "custom-image"])
+def test_docker_failure_keeps_the_detail_and_says_to_start_it(image, monkeypatch):
+    detail = "Cannot connect to the Docker daemon"
+
+    def stopped(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, stderr=detail.encode())
+
+    monkeypatch.setattr(sandbox.subprocess, "run", stopped)
+    with pytest.raises(SandboxError, match="Docker is installed and running") as caught:
+        Docker(image)
+    assert detail in str(caught.value)
+    assert "--no-sandbox" not in str(caught.value)
+
+
 def has_docker():
     return (
         shutil.which("docker")
