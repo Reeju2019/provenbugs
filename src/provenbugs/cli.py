@@ -4,6 +4,7 @@ import argparse
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import TIMEOUT_MAX
 from urllib.error import HTTPError
 
 from . import repo, reviewers
@@ -62,6 +63,10 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
             left_out.append(f"{change.file}: {error}")
             error.close()
             continue
+        except reviewers.AnswerTimeoutError:
+            reason = "the model took longer than the time limit, try a longer --timeout"
+            left_out.append(f"{change.file}: {reason}")
+            continue
         if answer.error:
             # Nearly always: it went round in circles until it reached the limit for one answer.
             reason = "the model did not finish its answer, try --style plain"
@@ -95,7 +100,7 @@ def main(arguments: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         if options.command == "review":
-            reviewer = reviewers.create(options.reviewer, options.style)
+            reviewer = reviewers.create(options.reviewer, options.style, minutes=options.timeout)
             box = Process() if options.no_sandbox else Docker(options.image)
             return review(options.repo, options.base, reviewer, box, options.all)
         number, parts = options.part
@@ -131,6 +136,14 @@ def _part(text: str) -> tuple[int, int]:
     if not 1 <= int(number) <= int(parts):
         raise ValueError(text)
     return int(number), int(parts)
+
+
+def _minutes(text: str) -> float:
+    minutes = float(text)
+    # "nan" and "inf" fail this comparison too.
+    if not 0 < minutes * 60 <= TIMEOUT_MAX:
+        raise argparse.ArgumentTypeError("expected a positive timeout within the platform limit")
+    return minutes
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -173,6 +186,13 @@ def _parser() -> argparse.ArgumentParser:
     own.add_argument("--style", choices=reviewers.STYLES, default="steps", help="how to ask")
     own.add_argument("--image", default=IMAGE, help="Docker image with your packages and pytest")
     own.add_argument("--all", action="store_true", help="also show findings without a failing test")
+    own.add_argument(
+        "--timeout",
+        type=_minutes,
+        default=reviewers.ANSWER_MINUTES,
+        metavar="MINUTES",
+        help="longest wait for one answer of the model (default: %(default)s)",
+    )
     return parser
 
 

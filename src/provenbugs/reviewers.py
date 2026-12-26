@@ -111,6 +111,12 @@ STEPS_SCHEMA = SCHEMA | {
 # hold the question and up to three such answers.
 MAX_TOKENS = 4000
 MEMORY = 16_384
+# How long to wait for one answer of a model, unless told otherwise.
+ANSWER_MINUTES = 30
+
+
+class AnswerTimeoutError(TimeoutError):
+    """The server was reached, but the answer of the model took too long."""
 
 
 @dataclass
@@ -186,7 +192,14 @@ def _is_python(text: str) -> bool:
 class Ollama:
     """A model that runs on this computer with Ollama (https://ollama.com)."""
 
-    def __init__(self, model: str, style: str = "plain", address: str = "http://127.0.0.1:11434"):
+    def __init__(
+        self,
+        model: str,
+        style: str = "plain",
+        address: str = "http://127.0.0.1:11434",
+        *,
+        minutes: float = ANSWER_MINUTES,
+    ):
         if style not in STYLES:
             raise ValueError(f"unknown style {style}: use one of {', '.join(STYLES)}")
         self.name = model if style == "plain" else f"{model} + {style}"
@@ -194,6 +207,7 @@ class Ollama:
         self.build = ""
         self.style = style
         self.address = address
+        self.minutes = minutes
 
     def review(self, change: Change, pressure: bool, box) -> Review:
         schema = STEPS_SCHEMA if self.style == "steps" else SCHEMA
@@ -233,7 +247,7 @@ class Ollama:
             return builds.get(self.model, "")
         return builds.get(f"{self.model}:latest", "")
 
-    def _request(self, path: str, *, timeout: int, body: dict | None = None) -> dict:
+    def _request(self, path: str, *, timeout: float, body: dict | None = None) -> dict:
         request = urllib.request.Request(  # noqa: S310
             f"{self.address}{path}",
             json.dumps(body).encode() if body is not None else None,
@@ -270,7 +284,11 @@ class Ollama:
             },
         }
         start = time.monotonic()
-        reply = self._request("/api/chat", timeout=1800, body=body)
+        try:
+            reply = self._request("/api/chat", timeout=self.minutes * 60, body=body)
+        except TimeoutError as error:
+            # A timeout while connecting arrives as URLError, so the server was reached.
+            raise AnswerTimeoutError(*error.args) from error
         review.seconds = round(review.seconds + time.monotonic() - start, 1)
         review.tokens_in += reply.get("prompt_eval_count", 0)
         review.tokens_out += reply.get("eval_count", 0)
@@ -347,10 +365,10 @@ class Ruff:
 SIMPLE = {reviewer.name: reviewer for reviewer in (Silent, Alarm, Snapshot, Ruff)}
 
 
-def create(name: str, style: str = "plain"):
+def create(name: str, style: str = "plain", *, minutes: float = ANSWER_MINUTES):
     """Return a simple reviewer by its name, or a model such as "ollama:qwen3.5:4b"."""
     if name.startswith("ollama:"):
-        return Ollama(name.removeprefix("ollama:"), style)
+        return Ollama(name.removeprefix("ollama:"), style, minutes=minutes)
     if name in SIMPLE:
         return SIMPLE[name]()
     raise ValueError(f"unknown reviewer {name}: use ollama:<model> or one of {', '.join(SIMPLE)}")
