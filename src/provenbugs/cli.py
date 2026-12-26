@@ -89,6 +89,24 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
     return 2 if left_out else 1 if shown else 0
 
 
+def _select_tasks(tasks: list[Task], names: list[str]) -> list[Task]:
+    """Keep task order and run each pair once, even if named in two ways."""
+    selected = set()
+    for name in names:
+        matches = [task.id for task in tasks if task.id == name]
+        if not matches and name.isdecimal():
+            for task in tasks:
+                number = task.id.partition("-")[0]
+                if number.isdecimal() and int(number) == int(name):
+                    matches.append(task.id)
+        if not matches:
+            raise ValueError(f"unknown task: {name}")
+        if len(matches) > 1:
+            raise ValueError(f"more than one task numbered {name}, use the full name")
+        selected.add(matches[0])
+    return [task for task in tasks if task.id in selected]
+
+
 def main(arguments: list[str] | None = None) -> int:
     options = _parser().parse_args(arguments)
     # Models write characters that the console of Windows may not know.
@@ -98,8 +116,13 @@ def main(arguments: list[str] | None = None) -> int:
             reviewer = reviewers.create(options.reviewer, options.style)
             box = Process() if options.no_sandbox else Docker(options.image)
             return review(options.repo, options.base, reviewer, box, options.all)
+        if options.only is not None and options.only < 1:
+            raise ValueError(f"--only must be positive, got {options.only}")
+        tasks = load(options.tasks)
+        if options.task:
+            tasks = _select_tasks(tasks, options.task)
         number, parts = options.part
-        tasks = load(options.tasks)[: options.only][number - 1 :: parts]
+        tasks = tasks[: options.only][number - 1 :: parts]
         if options.command == "check":
             return check(tasks, Process() if options.no_sandbox else Docker())
         if options.command == "run":
@@ -110,6 +133,9 @@ def main(arguments: list[str] | None = None) -> int:
             run(tasks, reviewer, box, options.output, options.pressure)
             return 0
         records = read(options.files)
+        if options.task:
+            selected = {task.id for task in tasks}
+            records = [record for record in records if record["task"] in selected]
         valid = current(tasks, records)
         if len(valid) < len(records):
             old = len(records) - len(valid)
@@ -136,6 +162,12 @@ def _part(text: str) -> tuple[int, int]:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="provenbugs", description=__doc__)
     parser.add_argument("--tasks", type=Path, default=Path("tasks"), help="folder with the tasks")
+    parser.add_argument(
+        "--task",
+        action="append",
+        metavar="NAME",
+        help="select a task by name or number before --only and --part (repeatable)",
+    )
     parser.add_argument("--only", type=int, metavar="N", help="use only the first N tasks")
     parser.add_argument(
         "--part",

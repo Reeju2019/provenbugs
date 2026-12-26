@@ -11,7 +11,7 @@ import pytest
 from helpers import TASKS, finding, record
 
 from provenbugs import cli, reviewers, sandbox
-from provenbugs.runs import read
+from provenbugs.runs import read, stamp
 from provenbugs.sandbox import Process
 from provenbugs.score import Rate, pairs, score
 from provenbugs.site import site
@@ -235,6 +235,44 @@ def test_feedback_lets_the_model_correct_itself(ollama):
     assert review.findings == []
     assert len(review.first) == 1
     assert len(review.answers) == 2
+
+
+def test_select_tasks_by_number_and_name(tmp_path):
+    output = tmp_path / "results.jsonl"
+    args = ["--tasks", str(FOLDER), "--task", TASKS[2].id, "--task", "1", "--task", "01"]
+    assert cli.main([*args, "run", "silent", "--output", str(output)]) == 0
+    assert [r["task"] for r in read([output])] == [TASKS[0].id] * 2 + [TASKS[2].id] * 2
+
+
+def test_report_and_site_ignore_unselected_tasks(tmp_path, capsys):
+    output = tmp_path / "results.jsonl"
+    answers = [
+        record(task, version, stamp=stamp(task, version, False, "plain"))
+        for task in TASKS[:2]
+        for version in ("bad", "good")
+    ]
+    output.write_text("".join(json.dumps(r) + "\n" for r in answers), encoding="utf-8")
+    args = ["--tasks", str(FOLDER), "--task", "2"]
+    assert cli.main([*args, "report", str(output)]) == 0
+    report = capsys.readouterr()
+    assert TASKS[1].id in report.out and TASKS[0].id not in report.out
+    assert not report.err
+
+    page = tmp_path / "index.html"
+    assert cli.main([*args, "site", str(output), "--output", str(page)]) == 0
+    html = page.read_text(encoding="utf-8")
+    data = html.split('id="data">')[1].split("</script>")[0]
+    assert [task["id"] for task in json.loads(data)["tasks"]] == [TASKS[1].id]
+
+
+@pytest.mark.parametrize(
+    "args", [["--task", "1", "--task", "missing"], ["--only", "0"], ["--only", "-1"]]
+)
+def test_invalid_task_selection_stops_before_check(args, capsys):
+    assert cli.main(["--tasks", str(FOLDER), *args, "check"]) == 2
+    captured = capsys.readouterr()
+    assert args[-1] in captured.err
+    assert not captured.out
 
 
 def test_parts_share_the_work(tmp_path, capsys):
