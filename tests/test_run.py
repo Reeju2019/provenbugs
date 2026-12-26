@@ -11,7 +11,7 @@ import pytest
 from helpers import TASKS, finding, record
 
 from provenbugs import cli, reviewers, sandbox
-from provenbugs.runs import read
+from provenbugs.runs import read, stamp
 from provenbugs.sandbox import Process
 from provenbugs.score import Rate, pairs, score
 from provenbugs.site import site
@@ -172,6 +172,29 @@ def test_missing_results(command, tmp_path, capsys):
     captured = capsys.readouterr()
     # OSError uses repr for the filename, escaping backslashes on Windows.
     assert repr(str(missing)) in captured.err
+    assert not captured.out
+    assert not page.exists()
+
+
+@pytest.mark.parametrize("command", ["report", "site"])
+@pytest.mark.parametrize("broken", ["not json", '{"name": "demo"}', "[]"])
+def test_invalid_results_report_the_file_and_line(command, broken, tmp_path, capsys):
+    existing = tmp_path / "results.jsonl"
+    existing.touch()
+    invalid = tmp_path / "broken.jsonl"
+    task = TASKS[0]
+    valid = json.dumps(
+        record(task, "bad", stamp=stamp(task, "bad", False, "plain")), ensure_ascii=False
+    )
+    invalid.write_text(f"{valid}\n\n{broken}\n", encoding="utf-8")
+    args = ["--tasks", str(FOLDER), command, str(existing), str(invalid)]
+    page = tmp_path / "index.html"
+    if command == "site":
+        args.extend(["--output", str(page)])
+
+    assert cli.main(args) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith(f"provenbugs: {invalid}, line 3: this is not a saved answer")
     assert not captured.out
     assert not page.exists()
 
