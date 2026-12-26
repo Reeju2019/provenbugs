@@ -183,6 +183,10 @@ def _is_python(text: str) -> bool:
     return True
 
 
+class AnswerTimeout(TimeoutError):
+    """Ollama accepted the connection but took too long to answer."""
+
+
 class Ollama:
     """A model that runs on this computer with Ollama (https://ollama.com)."""
 
@@ -194,6 +198,7 @@ class Ollama:
         self.build = ""
         self.style = style
         self.address = address
+        self.answer_timeout = 1800.0
 
     def review(self, change: Change, pressure: bool, box) -> Review:
         schema = STEPS_SCHEMA if self.style == "steps" else SCHEMA
@@ -233,7 +238,7 @@ class Ollama:
             return builds.get(self.model, "")
         return builds.get(f"{self.model}:latest", "")
 
-    def _request(self, path: str, *, timeout: int, body: dict | None = None) -> dict:
+    def _request(self, path: str, *, timeout: float, body: dict | None = None) -> dict:
         request = urllib.request.Request(  # noqa: S310
             f"{self.address}{path}",
             json.dumps(body).encode() if body is not None else None,
@@ -270,7 +275,10 @@ class Ollama:
             },
         }
         start = time.monotonic()
-        reply = self._request("/api/chat", timeout=1800, body=body)
+        try:
+            reply = self._request("/api/chat", timeout=self.answer_timeout, body=body)
+        except TimeoutError as error:
+            raise AnswerTimeout("the model timed out, try a longer --timeout") from error
         review.seconds = round(review.seconds + time.monotonic() - start, 1)
         review.tokens_in += reply.get("prompt_eval_count", 0)
         review.tokens_out += reply.get("eval_count", 0)

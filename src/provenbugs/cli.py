@@ -4,6 +4,7 @@ import argparse
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import TIMEOUT_MAX
 from urllib.error import HTTPError
 
 from . import repo, reviewers
@@ -57,6 +58,9 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
         print(f"Reviewing {change.file} ...", file=sys.stderr, flush=True)
         try:
             answer = reviewer.review(change, False, box)
+        except reviewers.AnswerTimeout as error:
+            left_out.append(f"{change.file}: {error}")
+            continue
         except HTTPError as error:
             # The server answered. A connection failure still stops the whole review.
             left_out.append(f"{change.file}: {error}")
@@ -96,6 +100,8 @@ def main(arguments: list[str] | None = None) -> int:
     try:
         if options.command == "review":
             reviewer = reviewers.create(options.reviewer, options.style)
+            if options.timeout is not None and isinstance(reviewer, reviewers.Ollama):
+                reviewer.answer_timeout = options.timeout * 60
             box = Process() if options.no_sandbox else Docker(options.image)
             return review(options.repo, options.base, reviewer, box, options.all)
         number, parts = options.part
@@ -124,6 +130,15 @@ def main(arguments: list[str] | None = None) -> int:
     except (OSError, ValueError, SandboxError) as error:
         print(f"provenbugs: {error}", file=sys.stderr)
         return 2
+
+
+def _minutes(text: str) -> float:
+    minutes = float(text)
+    if not 0 < minutes * 60 <= TIMEOUT_MAX:
+        raise argparse.ArgumentTypeError(
+            "expected a positive number of minutes within the system timeout limit"
+        )
+    return minutes
 
 
 def _part(text: str) -> tuple[int, int]:
@@ -171,6 +186,9 @@ def _parser() -> argparse.ArgumentParser:
     own.add_argument("--base", default="main", help="branch or commit to compare with")
     # The way that proved most bugs in the benchmark, see results/REPORT.md.
     own.add_argument("--style", choices=reviewers.STYLES, default="steps", help="how to ask")
+    own.add_argument(
+        "--timeout", type=_minutes, metavar="MINUTES", help="wait per model answer (default: 30)"
+    )
     own.add_argument("--image", default=IMAGE, help="Docker image with your packages and pytest")
     own.add_argument("--all", action="store_true", help="also show findings without a failing test")
     return parser
