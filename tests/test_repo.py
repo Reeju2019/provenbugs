@@ -59,6 +59,29 @@ def test_changes_come_from_git(folder):
     assert left_out == ["long.py: too long for the model"]
 
 
+def test_long_commit_history_keeps_the_first_message_and_the_code(folder, git):
+    git("commit", "--allow-empty", "-qm", "More detail\n\n" + "Some words. " * 1200)
+    (change,), left_out = repo.changes(folder, "main")
+    assert change.title == "Halve numbers"
+    assert change.description.startswith("Half of 5 is 2.5.")
+    assert change.description.endswith("…")
+    assert len(reviewers.prompt(change)) < repo.MAX_LETTERS
+    assert (change.before, change.after) == (OLD, NEW)
+    assert left_out == ["long.py: too long for the model"]
+
+
+@pytest.mark.parametrize("size", [2000, 2001])
+def test_the_first_line_alone_can_fill_the_message_budget(tmp_path, git, size):
+    git("commit", "--allow-empty", "-qm", "Start")
+    git("switch", "-qc", "topic")
+    write(tmp_path, {"half.py": NEW})
+    git("add", ".")
+    git("commit", "-qm", "x" * size)
+    (change,), _ = repo.changes(tmp_path, "main")
+    assert change.title == ("x" * 2000 if size == 2000 else "x" * 1999 + "…")
+    assert change.description == ""
+
+
 def test_moved_new_and_odd_files_are_found(folder, git):
     git("mv", "src/maths/half.py", "src/maths/part.py")
     write(folder, {"new file.py": "x = 1\n", "old.py": "# Größe\nx = 2\n".encode("latin-1")})

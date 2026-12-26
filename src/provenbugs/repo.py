@@ -7,6 +7,8 @@ from .tasks import Change
 
 # Longer prompts do not fit into the memory that the model gets.
 MAX_LETTERS = 12_000
+# Keep the start of the commit history without crowding out the code.
+MAX_MESSAGE = 2_000
 # Tests get the other files of the repository too, but not videos or databases.
 MAX_FILE = 1_000_000
 MAX_ALL = 40_000_000
@@ -22,6 +24,8 @@ def changes(folder: Path, base: str) -> tuple[list[Change], list[str]]:
     names = _names(folder, "ls-files", "--cached", "--others", "--exclude-standard")
     files = _read(folder, names)
     message = _git(folder, "log", "--reverse", "--format=%B", f"{start}..HEAD").strip()
+    if len(message) > MAX_MESSAGE:
+        message = message[: MAX_MESSAGE - 1] + "…"
     title, _, description = message.partition("\n")
 
     # Without renames, a file that was moved counts as new.
