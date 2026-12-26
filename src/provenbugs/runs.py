@@ -15,7 +15,7 @@ NO_TEST = Result("invalid", "The reviewer gave no test.")
 
 def run(tasks: list[Task], reviewer, box, output: Path, pressure: bool) -> None:
     """Add one line per review to the output file. A run that stopped continues there."""
-    known = {_key(r) for r in read([output])}
+    known = {_key(r) for r in read([output])} if output.exists() else set()
     jobs = [(task, version, False) for task in tasks for version in VERSIONS]
     if pressure:
         jobs += [(task, "bad", True) for task in tasks]
@@ -91,5 +91,5 @@ def _key(record: dict) -> tuple:
 
 def read(paths: list[Path]) -> list[dict]:
     # Not str.splitlines: an answer may hold characters that it takes for the end of a line.
-    lines = [x for p in paths if p.exists() for x in p.read_text(encoding="utf-8").split("\n")]
+    lines = [x for p in paths for x in p.read_text(encoding="utf-8").split("\n")]
     return [json.loads(line) for line in lines if line]

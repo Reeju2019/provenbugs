@@ -76,6 +76,23 @@ def ollama(monkeypatch):
     server.shutdown()
 
 
+@pytest.mark.parametrize("command", ["report", "site"])
+def test_missing_results(command, tmp_path, capsys):
+    existing = tmp_path / "results.jsonl"
+    existing.touch()
+    missing = tmp_path / "typo.jsonl"
+    args = ["--tasks", str(FOLDER), command, str(existing), str(missing)]
+    page = tmp_path / "index.html"
+    if command == "site":
+        args.extend(["--output", str(page)])
+
+    assert cli.main(args) == 2
+    captured = capsys.readouterr()
+    assert str(missing) in captured.err
+    assert not captured.out
+    assert not page.exists()
+
+
 def test_from_review_to_report(ollama, tmp_path, capsys):
     output = tmp_path / "results.jsonl"
     common = ["--tasks", str(FOLDER), "--only", "2", "--no-sandbox"]
