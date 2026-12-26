@@ -1,0 +1,51 @@
+# Lets a model review small repositories, each with one changed file, as a user of the tool would.
+name: Try the review command
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: Ollama models as a JSON list
+        default: '["qwen3.5:9b"]'
+      tasks:
+        description: Pairs to try, by the start of their names
+        default: "01 02 03 04 05 06"
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(inputs.models) }}
+        version: [bad, good]
+    env:
+      MODEL: ${{ matrix.model }}
+      VERSION: ${{ matrix.version }}
+      TASKS: ${{ inputs.tasks }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install .
+      - name: Install Ollama and get the model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl disable --now ollama || true
+          nohup ollama serve > ollama.log 2>&1 &
+          timeout 60 sh -c 'until ollama list 2> /dev/null; do sleep 1; done'
+          ollama pull "$MODEL"
+      - name: Review
+        run: |
+          for start in $TASKS; do
+            task=$(basename tasks/"$start"*)
+            bash .github/demo.sh "/tmp/$task" "$task" "$VERSION"
+            echo "== $task, $VERSION"
+            # 1 means that there are findings, and 2 that a file could not be reviewed.
+            provenbugs review "ollama:$MODEL" --repo "/tmp/$task" || test $? -eq 1
+          done | tee -a "$GITHUB_STEP_SUMMARY"

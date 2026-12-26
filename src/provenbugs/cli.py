@@ -160,7 +160,8 @@ def _parser() -> argparse.ArgumentParser:
     own.add_argument("reviewer", help="ollama:<model>")
     own.add_argument("--repo", type=Path, default=Path("."), help="folder of the repository")
     own.add_argument("--base", default="main", help="branch or commit to compare with")
-    own.add_argument("--style", choices=reviewers.STYLES, default="feedback", help="how to ask")
+    # The way that proved most bugs in the benchmark, see results/REPORT.md.
+    own.add_argument("--style", choices=reviewers.STYLES, default="steps", help="how to ask")
     own.add_argument("--image", default=IMAGE, help="Docker image with your packages and pytest")
     own.add_argument("--all", action="store_true", help="also show findings without a failing test")
     return parser
