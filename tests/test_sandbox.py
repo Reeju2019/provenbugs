@@ -11,10 +11,10 @@ HALF = project({"half.py": "def half(n):\n    return 10 / n\n"})
 
 
 def has_docker():
-    return (
-        shutil.which("docker")
-        and not subprocess.run(["docker", "info"], capture_output=True).returncode
-    )
+    if not shutil.which("docker"):
+        return False
+    info = subprocess.run(["docker", "info", "--format", "{{.OSType}}"], capture_output=True)
+    return info.returncode == 0 and info.stdout.strip() == b"linux"
 
 
 @pytest.fixture(scope="module", params=["process", "docker"])
@@ -22,7 +22,7 @@ def box(request):
     if request.param == "process":
         return Process()
     if not has_docker():
-        pytest.skip("Docker is not running")
+        pytest.skip("Docker with Linux containers is required")
     return Docker()
 
 
@@ -101,7 +101,12 @@ def test_endless_output_is_harmless(box, monkeypatch):
     # In Docker the disk is full before the time is over.
     endless = "while True: print('x' * 9999)\nassert 0"
     assert box.run(HALF, endless).outcome in ("timeout", "invalid")
-    assert box.run(HALF, "assert 0, 'x' * 10**7").outcome == "assert"
+
+
+def test_large_assertion_message_is_truncated(box):
+    result = box.run(HALF, f"assert 0, 'x' * {10 * sandbox.LIMIT}")
+    assert result.outcome == "assert"
+    assert len(result.detail) == 500
 
 
 @pytest.mark.parametrize(
@@ -115,14 +120,14 @@ def test_endless_output_is_harmless(box, monkeypatch):
 )
 def test_docker_keeps_code_in(attack):
     if not has_docker():
-        pytest.skip("Docker is not running")
+        pytest.skip("Docker with Linux containers is required")
     # "pass" would mean that the attack worked.
     assert Docker().run(HALF, attack + "\nassert True").outcome == "invalid"
 
 
 def test_an_image_without_python_is_an_error():
     if not has_docker():
-        pytest.skip("Docker is not running")
+        pytest.skip("Docker with Linux containers is required")
     with pytest.raises(SandboxError):
         Docker("no.such/image")
 
