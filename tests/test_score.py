@@ -1,7 +1,7 @@
 import pytest
 from helpers import TASKS, finding, record
 
-from provenbugs.report import report
+from provenbugs.report import _runs, report
 from provenbugs.score import Comparison, Rate, compare, holm, pairs, score
 
 TASK = TASKS[0]
@@ -85,3 +85,8 @@ def test_the_report_compares_the_ways_to_ask():
     assert "| model + feedback | 0 → 6 | 6 → 6 | 6 → 0 | 6 better, 0 worse |" in text
     assert "| model | 0/6 (0%–39%) | 6/6 (61%–100%) | 6 better, 0 worse | 0.031 |" in text
     assert "| model | abc | 1 | 12 |" in text
+
+
+def test_the_runs_table_uses_the_true_median_for_an_even_count():
+    reviews = [{"build": "", "seconds": s, "tokens_out": 1} for s in (1, 2, 10, 20)]
+    assert _runs({"model": reviews}, ["model"]).splitlines()[-1] == "| model | – | 6 | 4 |"

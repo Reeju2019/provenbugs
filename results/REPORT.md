@@ -180,15 +180,15 @@ P = proven with a test, L = located only, – = missed, ! = false alarm on the t
 | gemma4:e4b | dc35e8d9c606 | 16.8 | 16445 |
 | gemma4:e4b + feedback | dc35e8d9c606 | 17.8 | 21170 |
 | gemma4:e4b + steps | dc35e8d9c606 | 43.2 | 34988 |
-| granite4.2:8b | f586c02fdecd | 113.9 | 80784 |
-| granite4.2:8b + feedback | f586c02fdecd | 151.1 | 86277 |
-| granite4.2:8b + steps | f586c02fdecd | 318.6 | 155817 |
-| qwen2.5-coder:7b | dae161e27b0e | 18.8 | 1984 |
+| granite4.2:8b | f586c02fdecd | 110.7 | 80784 |
+| granite4.2:8b + feedback | f586c02fdecd | 150.7 | 86277 |
+| granite4.2:8b + steps | f586c02fdecd | 312.6 | 155817 |
+| qwen2.5-coder:7b | dae161e27b0e | 18.5 | 1984 |
 | qwen2.5-coder:7b + feedback | dae161e27b0e | 17.6 | 1810 |
-| qwen2.5-coder:7b + steps | dae161e27b0e | 50.1 | 32102 |
+| qwen2.5-coder:7b + steps | dae161e27b0e | 50 | 32102 |
 | qwen3.5:4b | d8b0f5e9760c | 20.8 | 11106 |
-| qwen3.5:4b + feedback | d8b0f5e9760c | 45.4 | 27999 |
-| qwen3.5:4b + steps | d8b0f5e9760c | 45.2 | 45178 |
-| qwen3.5:9b | 56671c2ab938 | 53.1 | 9110 |
-| qwen3.5:9b + feedback | 56671c2ab938 | 40.1 | 14139 |
-| qwen3.5:9b + steps | 56671c2ab938 | 96.7 | 80526 |
+| qwen3.5:4b + feedback | d8b0f5e9760c | 45.3 | 27999 |
+| qwen3.5:4b + steps | d8b0f5e9760c | 45.1 | 45178 |
+| qwen3.5:9b | 56671c2ab938 | 53 | 9110 |
+| qwen3.5:9b + feedback | 56671c2ab938 | 40 | 14139 |
+| qwen3.5:9b + steps | 56671c2ab938 | 96.6 | 80526 |

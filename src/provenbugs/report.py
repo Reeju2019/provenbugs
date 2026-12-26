@@ -1,5 +1,7 @@
 """Write the scores as Markdown."""
 
+import statistics
+
 from .score import Comparison, Rate, Score, compare, holm, near_bug, pairs, proven, score
 from .tasks import Task
 
@@ -240,7 +242,7 @@ def _runs(normal: dict, models: list[str]) -> str:
     ]
     for name in models:
         builds = ", ".join(sorted({r["build"] for r in normal[name]} - {""})) or "–"
-        seconds = sorted(r["seconds"] for r in normal[name])
+        seconds = round(statistics.median(r["seconds"] for r in normal[name]), 1)
         tokens = sum(r["tokens_out"] for r in normal[name])
-        lines.append(f"| {name} | {builds} | {seconds[len(seconds) // 2]:g} | {tokens} |")
+        lines.append(f"| {name} | {builds} | {seconds:g} | {tokens} |")
     return "\n".join(lines)
