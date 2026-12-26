@@ -67,7 +67,7 @@ def _root(name: str, files: dict[str, bytes]) -> str:
     """Return the folder from which this file is imported."""
     parents = PurePosixPath(name).parents
     for parent in parents:
-        if parent.name == "src":
+        if parent.name == "src" and str(parent / "__init__.py") not in files:
             return str(parent)
     if str(parents[0] / "__init__.py") in files:
         return next(str(p) for p in parents if str(p / "__init__.py") not in files)

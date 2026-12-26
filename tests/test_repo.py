@@ -76,6 +76,9 @@ def test_moved_new_and_odd_files_are_found(folder, git):
         ("shop/sub/tax.py", ["shop/__init__.py", "shop/sub/__init__.py"], "shop.sub.tax"),
         ("libs/a/src/shop/tax.py", [], "shop.tax"),
         ("src/shop/__init__.py", ["src/shop/__init__.py"], "shop"),
+        ("src/app.py", ["src/__init__.py"], "src.app"),
+        ("lib/src/app.py", ["lib/src/__init__.py"], "src.app"),
+        ("src/shop/tax.py", ["src/__init__.py", "src/shop/__init__.py"], "src.shop.tax"),
         ("scripts/run.py", [], "scripts.run"),
     ],
 )
