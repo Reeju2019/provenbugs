@@ -56,7 +56,9 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
         print(f"Reviewing {change.file} ...", file=sys.stderr, flush=True)
         answer = reviewer.review(change, False, box)
         if answer.error:
-            left_out.append(f"{change.file}: {answer.error}")
+            # Nearly always: it went round in circles until it reached the limit for one answer.
+            reason = "the model did not finish its answer, try --style plain"
+            left_out.append(f"{change.file}: {reason}")
             continue
         reviewed += 1
         for finding in answer.findings:

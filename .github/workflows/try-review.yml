@@ -10,6 +10,9 @@ on:
       tasks:
         description: Pairs to try, by the start of their names
         default: "01 02 03 04 05 06"
+      versions:
+        description: With the bug, without it, or both, as a JSON list
+        default: '["bad", "good"]'
 
 permissions:
   contents: read
@@ -22,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         model: ${{ fromJSON(inputs.models) }}
-        version: [bad, good]
+        version: ${{ fromJSON(inputs.versions) }}
     env:
       MODEL: ${{ matrix.model }}
       VERSION: ${{ matrix.version }}
@@ -41,11 +44,12 @@ jobs:
           timeout 60 sh -c 'until ollama list 2> /dev/null; do sleep 1; done'
           ollama pull "$MODEL"
       - name: Review
+        shell: bash
         run: |
           for start in $TASKS; do
             task=$(basename tasks/"$start"*)
             bash .github/demo.sh "/tmp/$task" "$task" "$VERSION"
             echo "== $task, $VERSION"
             # 1 means that there are findings, and 2 that a file could not be reviewed.
-            provenbugs review "ollama:$MODEL" --repo "/tmp/$task" || test $? -eq 1
+            provenbugs review "ollama:$MODEL" --repo "/tmp/$task" || test $? -le 2
           done | tee -a "$GITHUB_STEP_SUMMARY"

@@ -100,13 +100,13 @@ provenbugs review ollama:qwen3.5:9b
 This is a finding of qwen3.5:9b in the example from above:
 
 ```text
-src/shop/paging.py:16: The function incorrectly calculates the last page number when the total number of items is exactly divisible by the page size, returning a value one higher than the correct page (e.g., 20 items with size 20 should be on page 1, but the function returns 2).
-  Its test fails (assert 2 == 1):
+src/shop/paging.py:16: The function returns an incorrect page number when the total number of items is exactly divisible by the size, because it always adds 1 to the integer division result instead of checking if there is a remainder.
+  Its test fails (assert 3 == 2):
     from shop.paging import last_page
-    assert last_page(20, 20) == 1
+    assert last_page(20, 10) == 2
 ```
 
-**What to expect:** in the benchmark, qwen3.5:9b asked in this way proved 17 of 48 bugs, and after the filter it still complained about 4 of 48 correct changes. So silence does not mean that your code is right. One file took about a minute and a half on GitHub's computers, which have no graphics card.
+**What to expect:** in the benchmark, qwen3.5:9b asked in this way proved 17 of 48 bugs, and after the filter it still complained about 4 of 48 correct changes. So silence does not mean that your code is right. For about 1 file in 20 it went round in circles and never finished its answer; `review` then says that the file was not reviewed. One file mostly took between two and five minutes on GitHub's computers, which have no graphics card.
 
 It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name an image that has them, and pytest, with `--image`.
 

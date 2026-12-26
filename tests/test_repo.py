@@ -120,6 +120,18 @@ def test_code_that_does_not_load_is_not_a_bug(folder, review, capsys):
     assert "--image" in text
 
 
+def test_an_answer_that_never_ends_is_not_silence(folder, monkeypatch, capsys):
+    class Lost:
+        def review(self, change, pressure, box):
+            return reviewers.Review(error="unusable answer")
+
+    monkeypatch.setattr(reviewers, "create", lambda name, style: Lost())
+    assert cli.main(["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]) == 2
+    text = capsys.readouterr().out
+    assert "Files reviewed: 0. Findings: 0." in text
+    assert "half.py: the model did not finish its answer, try --style plain" in text
+
+
 def test_silence_means_that_everything_was_reviewed(folder, git, capsys):
     command = ["--no-sandbox", "review", "silent", "--repo", str(folder)]
     # long.py is too long for a model.
