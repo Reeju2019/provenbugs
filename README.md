@@ -124,7 +124,7 @@ provenbugs report my-results.jsonl
 provenbugs site my-results.jsonl
 ```
 
-`check` proves all 48 bugs. `report` prints the tables, and `site` writes one HTML page on which you can open every answer next to the code. A run that stopped continues where it left off.
+`check` proves all 48 bugs. `report` prints the tables, and `site` writes one HTML page on which you can open every answer next to the code. A run that stopped continues where it left off. If a write was interrupted, `run` repairs the last line before appending. Give each concurrent run its own output file.
 
 | Option | What it tries |
 | --- | --- |

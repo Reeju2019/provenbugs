@@ -254,3 +254,70 @@ def test_an_answer_cannot_break_out_of_the_page():
     found = finding(1, "invalid", "invalid") | {"problem": evil}
     records = [record(task, version, [found]) for version in ("bad", "good")]
     assert "<script>alert" not in site([task], records)
+
+
+def silent_run(output: Path) -> int:
+    common = ["--tasks", str(FOLDER), "--only", "1", "--no-sandbox"]
+    return cli.main([*common, "run", "silent", "--output", str(output)])
+
+
+@pytest.fixture
+def finished(tmp_path, capsys):
+    """A complete results file with two lines."""
+    output = tmp_path / "results.jsonl"
+    assert silent_run(output) == 0
+    capsys.readouterr()
+    return output
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [b'{"reviewer": "sil', b'{"reviewer": "\xe2\x82', b"\0\0\0"],
+    ids=["text", "inside a character", "zero bytes"],
+)
+def test_an_incomplete_last_line_is_asked_again(finished, capsys, tail):
+    first = finished.read_bytes().splitlines(keepends=True)[0]
+    finished.write_bytes(first + tail)
+
+    assert silent_run(finished) == 0
+    assert capsys.readouterr().out.count("removed the incomplete last line") == 1
+    assert finished.read_bytes().startswith(first)
+    assert [r["version"] for r in read([finished])] == ["bad", "good"]
+
+
+def test_a_missing_line_break_is_added(finished, capsys):
+    first = finished.read_bytes().splitlines()[0]
+    finished.write_bytes(first)
+
+    assert silent_run(finished) == 0
+    assert capsys.readouterr().out.count("added the missing line break") == 1
+    assert finished.read_bytes().startswith(first)
+    assert [r["version"] for r in read([finished])] == ["bad", "good"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b'{"torn\n{}\n', b'{}\n{"torn\n', b'{"torn\n{"also torn'],
+    ids=["in the middle", "with a line break", "before an incomplete line"],
+)
+def test_other_broken_lines_stay_an_error(tmp_path, content):
+    output = tmp_path / "results.jsonl"
+    output.write_bytes(content)
+
+    assert silent_run(output) == 2
+    assert output.read_bytes() == content
+
+
+@pytest.mark.parametrize("command", ["report", "site"])
+@pytest.mark.parametrize(("tail", "status"), [(b"", 0), (b'\n{"torn', 2)])
+def test_reading_never_changes_the_file(finished, tmp_path, command, tail, status):
+    # The site needs an answer with some text, unlike the silent reviewer.
+    lines = [json.dumps(r | {"answers": ["{}"], "tokens_out": 1}) for r in read([finished])]
+    content = "\n".join(lines).encode() + tail
+    finished.write_bytes(content)
+    args = ["--tasks", str(FOLDER), "--only", "1", command, str(finished)]
+    if command == "site":
+        args += ["--output", str(tmp_path / "index.html")]
+
+    assert cli.main(args) == status
+    assert finished.read_bytes() == content

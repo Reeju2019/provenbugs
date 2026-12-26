@@ -15,7 +15,10 @@ NO_TEST = Result("invalid", "The reviewer gave no test.")
 
 def run(tasks: list[Task], reviewer, box, output: Path, pressure: bool) -> None:
     """Add one line per review to the output file. A run that stopped continues there."""
-    known = {_key(r) for r in read([output])} if output.exists() else set()
+    known = set()
+    if output.exists():
+        _repair(output)
+        known = {_key(r) for r in read([output])}
     jobs = [(task, version, False) for task in tasks for version in VERSIONS]
     if pressure:
         jobs += [(task, "bad", True) for task in tasks]
@@ -83,6 +86,32 @@ def current(tasks: list[Task], records: list[dict]) -> list[dict]:
         if r["task"] in known
         and r["stamp"] == stamp(known[r["task"]], r["version"], r["pressure"], r["style"])
     ]
+
+
+def _repair(output: Path) -> None:
+    """Make the last line whole, so that the next answer starts on a line of its own.
+
+    Only a last line without a line break can be left over from an interrupted write.
+    """
+    data = output.read_bytes()
+    end = data.rfind(b"\n") + 1
+    if end == len(data):
+        return
+    # A broken earlier line is an error, and then the file must stay as it is.
+    for line in data[:end].decode("utf-8").replace("\r\n", "\n").split("\n"):
+        if line:
+            json.loads(line)
+    try:
+        # A write can also stop inside a character, which fails here too.
+        json.loads(data[end:].decode("utf-8"))
+    except ValueError:
+        with output.open("r+b") as file:
+            file.truncate(end)
+        print(f"{output}: removed the incomplete last line", flush=True)
+    else:
+        with output.open("ab") as file:
+            file.write(b"\n")
+        print(f"{output}: added the missing line break at the end", flush=True)
 
 
 def _key(record: dict) -> tuple:
