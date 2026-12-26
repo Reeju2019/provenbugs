@@ -88,7 +88,8 @@ def test_missing_results(command, tmp_path, capsys):
 
     assert cli.main(args) == 2
     captured = capsys.readouterr()
-    assert str(missing) in captured.err
+    # OSError uses repr for the filename, escaping backslashes on Windows.
+    assert repr(str(missing)) in captured.err
     assert not captured.out
     assert not page.exists()
 
