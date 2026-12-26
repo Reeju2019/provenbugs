@@ -76,7 +76,13 @@ def _root(name: str, files: dict[str, bytes]) -> str:
 
 def _is_test(name: str) -> bool:
     path = PurePosixPath(name)
-    return path.name.startswith("test_") or path.name == "conftest.py" or "tests" in path.parts
+    return (
+        path.name.startswith("test_")
+        or path.name.endswith("_test.py")
+        or path.name == "conftest.py"
+        or "tests" in path.parts
+        or "test" in path.parts
+    )
 
 
 def _text(data: bytes) -> str:
