@@ -228,7 +228,10 @@ class Ollama:
         """Return which version of the model this is: names such as "qwen3.5:4b" can change."""
         with urllib.request.urlopen(f"{self.address}/api/tags", timeout=60) as response:  # noqa: S310
             models = json.load(response)["models"]
-        return next((m["digest"][:12] for m in models if m["name"] == self.model), "")
+        builds = {m["name"]: m["digest"][:12] for m in models}
+        if self.model in builds or ":" in self.model.rsplit("/", 1)[-1]:
+            return builds.get(self.model, "")
+        return builds.get(f"{self.model}:latest", "")
 
     def _ask(self, messages: list[dict], schema: dict, review: Review) -> str:
         """Send the messages, add time and tokens to the review and return the answer."""
