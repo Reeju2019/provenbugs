@@ -228,7 +228,10 @@ class Ollama:
     def _find_build(self) -> str:
         """Return which version of the model this is: names such as "qwen3.5:4b" can change."""
         models = self._request("/api/tags", timeout=60)["models"]
-        return next((m["digest"][:12] for m in models if m["name"] == self.model), "")
+        builds = {m["name"]: m["digest"][:12] for m in models}
+        if self.model in builds or ":" in self.model.rsplit("/", 1)[-1]:
+            return builds.get(self.model, "")
+        return builds.get(f"{self.model}:latest", "")
 
     def _request(self, path: str, *, timeout: int, body: dict | None = None) -> dict:
         request = urllib.request.Request(  # noqa: S310

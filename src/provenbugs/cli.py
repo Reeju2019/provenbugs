@@ -4,6 +4,7 @@ import argparse
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.error import HTTPError
 
 from . import repo, reviewers
 from .report import report
@@ -54,7 +55,13 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
             left_out.append(f"{change.file}: cannot be imported in the sandbox ({loads.detail})")
             continue
         print(f"Reviewing {change.file} ...", file=sys.stderr, flush=True)
-        answer = reviewer.review(change, False, box)
+        try:
+            answer = reviewer.review(change, False, box)
+        except HTTPError as error:
+            # The server answered. A connection failure still stops the whole review.
+            left_out.append(f"{change.file}: {error}")
+            error.close()
+            continue
         if answer.error:
             # Nearly always: it went round in circles until it reached the limit for one answer.
             reason = "the model did not finish its answer, try --style plain"

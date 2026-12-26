@@ -24,7 +24,15 @@ class Model(BaseHTTPRequestHandler):
     """Finds the bug in the first task and has nothing but bad ideas about the second."""
 
     def do_GET(self):
-        self.answer({"models": [{"name": "pretend", "digest": "0123456789abcdef"}]})
+        self.answer(
+            {
+                "models": [
+                    {"name": "pretend", "digest": "0123456789abcdef"},
+                    {"name": "llama3:latest", "digest": "abcdef1234567890"},
+                    {"name": "localhost:5000/llama3:latest", "digest": "1234567890abcdef"},
+                ]
+            }
+        )
 
     def do_POST(self):
         question = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -143,6 +151,13 @@ def test_missing_docker_is_an_actionable_cli_error(monkeypatch, capsys):
     assert "--no-sandbox" not in message
 
 
+def test_build_uses_latest_only_when_the_tag_is_missing(ollama):
+    assert reviewers.Ollama("llama3")._find_build() == "abcdef123456"
+    assert reviewers.Ollama("llama3:latest")._find_build() == "abcdef123456"
+    assert reviewers.Ollama("localhost:5000/llama3")._find_build() == "1234567890ab"
+    assert reviewers.Ollama("llama3:other")._find_build() == ""
+
+
 @pytest.mark.parametrize("command", ["report", "site"])
 def test_missing_results(command, tmp_path, capsys):
     existing = tmp_path / "results.jsonl"
@@ -155,7 +170,8 @@ def test_missing_results(command, tmp_path, capsys):
 
     assert cli.main(args) == 2
     captured = capsys.readouterr()
-    assert str(missing) in captured.err
+    # OSError uses repr for the filename, escaping backslashes on Windows.
+    assert repr(str(missing)) in captured.err
     assert not captured.out
     assert not page.exists()
 
