@@ -11,6 +11,20 @@ from .sandbox import Result
 from .tasks import VERSIONS, Change, Task
 
 NO_TEST = Result("invalid", "The reviewer gave no test.")
+REQUIRED_ANSWER_FIELDS = {
+    "answers",
+    "build",
+    "error",
+    "findings",
+    "pressure",
+    "reviewer",
+    "seconds",
+    "stamp",
+    "style",
+    "task",
+    "tokens_out",
+    "version",
+}
 
 
 def run(tasks: list[Task], reviewer, box, output: Path, pressure: bool) -> None:
@@ -90,6 +104,29 @@ def _key(record: dict) -> tuple:
 
 
 def read(paths: list[Path]) -> list[dict]:
-    # Not str.splitlines: an answer may hold characters that it takes for the end of a line.
-    lines = [x for p in paths for x in p.read_text(encoding="utf-8").split("\n")]
-    return [json.loads(line) for line in lines if line]
+    records = []
+    for path in paths:
+        # Not str.splitlines: an answer may hold characters that it takes for the end of a line.
+        for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"{path}, line {number}: this is not a saved answer ({error.msg})"
+                ) from error
+            if not isinstance(record, dict):
+                raise ValueError(
+                    f"{path}, line {number}: this is not a saved answer (expected an object)"
+                )
+            missing = REQUIRED_ANSWER_FIELDS - record.keys()
+            if record.get("style") == "feedback" and "first" not in record:
+                missing.add("first")
+            if missing:
+                fields = ", ".join(sorted(missing))
+                raise ValueError(
+                    f"{path}, line {number}: this is not a saved answer (missing {fields})"
+                )
+            records.append(record)
+    return records
