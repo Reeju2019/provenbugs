@@ -1,14 +1,16 @@
 """Run everything once with a pretend model behind a real HTTP server."""
 
 import json
+import socket
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 from helpers import TASKS, finding, record
 
-from provenbugs import cli, reviewers
+from provenbugs import cli, reviewers, sandbox
 from provenbugs.runs import read
 from provenbugs.sandbox import Process
 from provenbugs.score import Rate, pairs, score
@@ -82,6 +84,71 @@ def ollama(monkeypatch):
     monkeypatch.setattr(reviewers.Ollama.__init__, "__defaults__", ("plain", address))
     yield
     server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("endpoint", ["tags", "chat"])
+def test_stopped_ollama_says_to_start_it(endpoint):
+    # Reserve a port without listening, so no Ollama installation is needed.
+    with socket.socket() as port:
+        port.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{port.getsockname()[1]}"
+        reviewer = reviewers.Ollama("pretend", address=address)
+        with pytest.raises(ValueError, match="Start Ollama.*ollama serve") as caught:
+            if endpoint == "tags":
+                reviewer._find_build()
+            else:
+                reviewer._ask([], {}, reviewers.Review())
+        assert address in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "expected"),
+    [
+        ("do_POST", 404, ValueError),
+        ("do_POST", 500, urllib.error.HTTPError),
+        ("do_GET", 404, urllib.error.HTTPError),
+    ],
+)
+def test_ollama_http_errors(ollama, monkeypatch, method, status, expected):
+    monkeypatch.setattr(Model, method, lambda self: self.send_error(status))
+    reviewer = reviewers.Ollama("pretend:8b")
+    with pytest.raises(expected) as caught:
+        reviewer.review(TASKS[0].change("bad"), False, None)
+    if expected is ValueError:
+        assert "ollama pull pretend:8b" in str(caught.value)
+    else:
+        assert caught.value.code == status
+
+
+def test_missing_model_is_an_actionable_cli_error(ollama, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(Model, "do_POST", lambda self: self.send_error(404))
+    output = tmp_path / "results.jsonl"
+    args = [
+        "--tasks",
+        str(FOLDER),
+        "--only",
+        "1",
+        "--no-sandbox",
+        "run",
+        "ollama:pretend:8b",
+        "--output",
+        str(output),
+    ]
+    assert cli.main(args) == 2
+    assert "ollama pull pretend:8b" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_missing_docker_is_an_actionable_cli_error(monkeypatch, capsys):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("The system cannot find the file specified")
+
+    monkeypatch.setattr(sandbox.subprocess, "run", missing)
+    assert cli.main(["--tasks", str(FOLDER), "check"]) == 2
+    message = capsys.readouterr().err
+    assert "Install and start Docker" in message
+    assert "--no-sandbox" not in message
 
 
 def test_build_uses_latest_only_when_the_tag_is_missing(ollama):

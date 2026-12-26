@@ -5,6 +5,7 @@ import json
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -226,12 +227,32 @@ class Ollama:
 
     def _find_build(self) -> str:
         """Return which version of the model this is: names such as "qwen3.5:4b" can change."""
-        with urllib.request.urlopen(f"{self.address}/api/tags", timeout=60) as response:  # noqa: S310
-            models = json.load(response)["models"]
+        models = self._request("/api/tags", timeout=60)["models"]
         builds = {m["name"]: m["digest"][:12] for m in models}
         if self.model in builds or ":" in self.model.rsplit("/", 1)[-1]:
             return builds.get(self.model, "")
         return builds.get(f"{self.model}:latest", "")
+
+    def _request(self, path: str, *, timeout: int, body: dict | None = None) -> dict:
+        request = urllib.request.Request(  # noqa: S310
+            f"{self.address}{path}",
+            json.dumps(body).encode() if body is not None else None,
+            {"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if path == "/api/chat" and error.code == 404:
+                raise ValueError(
+                    f"Ollama model {self.model!r} is not available. Run: ollama pull {self.model}"
+                ) from error
+            raise
+        except urllib.error.URLError as error:
+            raise ValueError(
+                f"Cannot connect to Ollama at {self.address}. Start Ollama (ollama serve). "
+                f"{error.reason}"
+            ) from error
 
     def _ask(self, messages: list[dict], schema: dict, review: Review) -> str:
         """Send the messages, add time and tokens to the review and return the answer."""
@@ -248,14 +269,8 @@ class Ollama:
                 "num_predict": MAX_TOKENS,
             },
         }
-        request = urllib.request.Request(  # noqa: S310
-            f"{self.address}/api/chat",
-            json.dumps(body).encode(),
-            {"Content-Type": "application/json"},
-        )
         start = time.monotonic()
-        with urllib.request.urlopen(request, timeout=1800) as response:  # noqa: S310
-            reply = json.load(response)
+        reply = self._request("/api/chat", timeout=1800, body=body)
         review.seconds = round(review.seconds + time.monotonic() - start, 1)
         review.tokens_in += reply.get("prompt_eval_count", 0)
         review.tokens_out += reply.get("eval_count", 0)
