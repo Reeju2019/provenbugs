@@ -163,7 +163,7 @@ def _code(text: str) -> str:
     if text.startswith("```"):
         text = text.partition("\n")[2].removesuffix("```").strip()
     # The whole test in one line, with the two characters \\ and n where a line should end.
-    if "\n" not in text and "\\n" in text:
+    if "\n" not in text and "\\n" in text and not _is_python(text):
         text = text.replace("\\n", "\n")
     # The last brackets of the JSON answer, written once more at the end of the test.
     code = text

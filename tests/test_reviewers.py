@@ -37,7 +37,15 @@ def test_habits_of_small_models_are_undone(written):
 
 
 @pytest.mark.parametrize(
-    "written", ["assert f() == [1]", "assert {'a': 1}", "assert (1", "x = }", ""]
+    "written",
+    [
+        "assert f() == [1]",
+        "assert {'a': 1}",
+        r'from m import count; assert count("a\nb") == 2',
+        "assert (1",
+        "x = }",
+        "",
+    ],
 )
 def test_other_code_stays_as_it_is(written):
     assert parse(answer(written))[0]["proof"] == written
