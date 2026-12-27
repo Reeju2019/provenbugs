@@ -5,6 +5,7 @@ import socket
 import threading
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,13 @@ from provenbugs.site import site
 
 FOLDER = Path(__file__).parent.parent / "tasks"
 PROOF = "from paging import last_page\nassert last_page(10, 10) == 1"
+
+
+def test_version_without_a_command(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["--version"])
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out == f"provenbugs {metadata.version('provenbugs')}\n"
 
 
 class Model(BaseHTTPRequestHandler):

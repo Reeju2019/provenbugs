@@ -3,6 +3,7 @@
 import argparse
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from importlib.metadata import version
 from pathlib import Path
 from threading import TIMEOUT_MAX
 from urllib.error import HTTPError
@@ -174,6 +175,7 @@ def _minutes(text: str) -> float:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="provenbugs", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('provenbugs')}")
     parser.add_argument("--tasks", type=Path, default=Path("tasks"), help="folder with the tasks")
     parser.add_argument(
         "--task",
