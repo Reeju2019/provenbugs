@@ -216,3 +216,63 @@ def test_silence_means_that_everything_was_reviewed(folder, git, capsys):
     assert cli.main(command) == 2
     git("rm", "-qf", "long.py")
     assert cli.main(command) == 0
+
+
+@pytest.mark.parametrize("show_all", [False, True])
+def test_saved_tests_match_shown_findings(folder, review, git, capsys, show_all):
+    git("rm", "-qf", "long.py")
+    destination = folder / "found"
+    options = ["--save-tests", str(destination)] + (["--all"] if show_all else [])
+    assert review(*options) == 1
+    saved = sorted(destination.glob("*.py"))
+    expected = ["test_half_1.py", "test_half_2.py"] if show_all else ["test_half_2.py"]
+    assert [p.name for p in saved] == expected
+    assert (destination / "test_half_2.py").read_text() == "# Loses the rest.\n" + START + "2.5\n"
+    text = capsys.readouterr().out
+    assert all(f"Saved test: {path}" in text for path in saved)
+
+
+def test_saving_tests_preserves_existing_files(folder, review, git):
+    git("rm", "-qf", "long.py")
+    destination = folder / "found"
+    destination.mkdir()
+    original = destination / "test_half_2.py"
+    original.write_text("existing test\n")
+    for _ in range(2):
+        assert review("--save-tests", str(destination)) == 1
+    assert original.read_text() == "existing test\n"
+    assert (destination / "test_half_2_2.py").exists()
+    assert (destination / "test_half_2_3.py").exists()
+
+
+def test_saved_problem_stays_a_comment(tmp_path):
+    problem = "First line\nassert False\r\nraise RuntimeError()\rLast line"
+    proof = "assert True\n"
+    path = cli._save_test(
+        tmp_path / "found", "paging.py", {"line": 12, "problem": problem, "proof": proof}
+    )
+    assert path.name == "test_paging_12.py"
+    assert path.read_text() == (
+        "# First line\n# assert False\n# raise RuntimeError()\n# Last line\nassert True\n"
+    )
+    compile(path.read_text(), str(path), "exec")
+
+
+def test_no_findings_creates_no_test_directory(folder, git):
+    git("rm", "-qf", "long.py")
+    destination = folder / "found"
+    assert (
+        cli.main(
+            [
+                "--no-sandbox",
+                "review",
+                "silent",
+                "--repo",
+                str(folder),
+                "--save-tests",
+                str(destination),
+            ]
+        )
+        == 0
+    )
+    assert not destination.exists()

@@ -42,13 +42,16 @@ def check(tasks: list[Task], box) -> int:
     return 1 if wrong else 0
 
 
-def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
+def review(
+    folder: Path, base: str, reviewer, box, show_all: bool, save_tests: Path | None = None
+) -> int:
     """Review the changes in a repository.
 
     Return 0 if there is nothing to say, 1 if there are findings, and 2 if a file was not reviewed.
     """
     changes, left_out = repo.changes(folder, base)
     shown = hidden = reviewed = 0
+    saved = []
     for change in changes:
         # If the code does not even load, every test fails and none of them means anything.
         loads = box.run(change, f"import {change.module}\nassert True")
@@ -78,6 +81,8 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
             if not result.failed and not show_all:
                 hidden += 1
                 continue
+            if save_tests is not None:
+                saved.append(_save_test(save_tests, change.file, finding))
             shown += 1
             print(f"{change.file}:{finding['line']}: {finding['problem']}")
             reason = result.detail.partition("\n")[0]
@@ -91,7 +96,28 @@ def review(folder: Path, base: str, reviewer, box, show_all: bool) -> int:
         print(f"Not reviewed: {reason}")
     if any("imported" in reason for reason in left_out):
         print("Use --image with a Docker image that has pytest and the packages of your project.")
+    for path in saved:
+        print(f"Saved test: {path}")
     return 2 if left_out else 1 if shown else 0
+
+
+def _save_test(folder: Path, source: str, finding: dict) -> Path:
+    """Create a proof file without replacing an existing test, even during another review."""
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"test_{Path(source).stem}_{finding['line']}"
+    comments = "".join(f"# {line}\n" for line in finding["problem"].splitlines())
+    proof = finding["proof"]
+    number = 1
+    while True:
+        suffix = "" if number == 1 else f"_{number}"
+        path = folder / f"{stem}{suffix}.py"
+        try:
+            with path.open("x", encoding="utf-8", newline="\n") as file:
+                file.write(comments + proof + ("" if proof.endswith("\n") else "\n"))
+        except FileExistsError:
+            number += 1
+            continue
+        return path
 
 
 def _select_tasks(tasks: list[Task], names: list[str]) -> list[Task]:
@@ -120,7 +146,9 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == "review":
             reviewer = reviewers.create(options.reviewer, options.style, minutes=options.timeout)
             box = Process() if options.no_sandbox else Docker(options.image)
-            return review(options.repo, options.base, reviewer, box, options.all)
+            return review(
+                options.repo, options.base, reviewer, box, options.all, options.save_tests
+            )
         if options.only is not None and options.only < 1:
             raise ValueError(f"--only must be positive, got {options.only}")
         tasks = load(options.tasks)
@@ -212,6 +240,9 @@ def _parser() -> argparse.ArgumentParser:
 
     own = commands.add_parser("review", help="review the changes in your own repository")
     own.add_argument("reviewer", help="ollama:<model>")
+    own.add_argument(
+        "--save-tests", type=Path, metavar="DIR", help="save each shown finding as a test"
+    )
     own.add_argument("--repo", type=Path, default=Path("."), help="folder of the repository")
     own.add_argument("--base", default="main", help="branch or commit to compare with")
     # The way that proved most bugs in the benchmark, see results/REPORT.md.
