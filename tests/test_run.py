@@ -200,6 +200,46 @@ def test_a_slow_answer_leaves_out_only_that_file(
     assert "Files reviewed: 2. Findings: 0." in text
 
 
+@pytest.mark.parametrize(
+    ("body", "missing", "reason"),
+    [
+        (b'{"error":"out of\\nmemory\\u001b"}', 0, "Ollama: out of memory\ufffd"),
+        (b'{"message":', 20, "incomplete reply from Ollama"),
+        (b"<html>proxy error</html>", 0, "invalid JSON from Ollama"),
+        (b'{"message":{}}', 0, "missing message content from Ollama"),
+    ],
+)
+def test_a_bad_reply_leaves_out_only_that_file(
+    ollama,
+    git,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    capsys,
+    body,
+    missing,
+    reason,
+):
+    git("commit", "--allow-empty", "-qm", "Start")
+    for name in ("a.py", "b.py"):
+        (tmp_path / name).write_text("x = 1\n")
+
+    def answer(self):
+        question = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if "The file a.py" in question:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body) + missing))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.answer({"message": {"content": '{"findings": []}'}})
+
+    monkeypatch.setattr(Model, "do_POST", answer)
+    assert cli.main(["--no-sandbox", "review", "ollama:pretend", "--repo", str(tmp_path)]) == 2
+    text = capsys.readouterr().out
+    assert f"Not reviewed: a.py: {reason}" in text
+    assert "Files reviewed: 1. Findings: 0." in text
+
+
 @pytest.mark.parametrize("minutes", ["0", "-1", "nan", "inf", "1e300", "soon"])
 def test_the_timeout_must_be_a_usable_number(minutes, capsys):
     with pytest.raises(SystemExit):
