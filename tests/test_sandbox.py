@@ -53,6 +53,38 @@ def box(request):
     return Docker()
 
 
+def test_outer_timer_follows_the_job_limit(monkeypatch):
+    timer = sandbox.threading.Timer
+    delays = []
+
+    def record(delay, stop):
+        delays.append(delay)
+        return timer(delay, stop)
+
+    monkeypatch.setattr(sandbox.threading, "Timer", record)
+    assert Process().run(HALF, "assert True", seconds=3).outcome == "pass"
+    assert delays == [3 + sandbox.PATIENCE]
+
+
+def test_review_allows_for_import_time_only_in_that_review(box, monkeypatch):
+    monkeypatch.setattr(sandbox, "SECONDS", 1)
+    monkeypatch.setattr(sandbox, "IMPORT_SECONDS", 4)
+    change = project({"heavy.py": "import time\ntime.sleep(1.1)\nvalue = 42\n"})
+    review = sandbox.ReviewBox(box)
+    assert review.load(change).outcome == "pass"
+    test = "import time\nimport heavy\ntime.sleep(0.4)\nassert heavy.value == 42"
+    assert review.run(change, test).outcome == "pass"
+    assert box.run(change, test).outcome == "timeout"  # The benchmark still has its own limit.
+
+
+def test_review_still_stops_an_endless_test(box, monkeypatch):
+    monkeypatch.setattr(sandbox, "SECONDS", 1)
+    monkeypatch.setattr(sandbox, "IMPORT_SECONDS", 2)
+    review = sandbox.ReviewBox(box)
+    assert review.load(HALF).outcome == "pass"
+    assert review.run(HALF, "while True: pass\nassert True").outcome == "timeout"
+
+
 @pytest.mark.parametrize(
     ("test", "expected"),
     [

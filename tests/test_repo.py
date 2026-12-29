@@ -437,6 +437,31 @@ def test_a_bug_from_before_is_marked(
         assert marked not in text
 
 
+def test_review_gives_each_test_its_full_time_after_import(tmp_path, monkeypatch):
+    changes = [
+        Change("", "", file, OLD, NEW, {file: NEW.encode()}, before_files={file: OLD.encode()})
+        for file in ("a.py", "b.py")
+    ]
+    times = iter([0, 55, 60, 62.2])
+    limits = []
+
+    def run(self, change, test, *, seconds=None):
+        limits.append(seconds)
+        return sandbox.Result("assert" if test == "assert False" else "pass")
+
+    class Reviewer:
+        def review(self, change, pressure, box):
+            box.run(change, "assert True")  # A reviewer can try its test before answering.
+            return reviewers.Review([{"line": 1, "problem": "Wrong.", "proof": "assert False"}])
+
+    monkeypatch.setattr(repo, "changes", lambda *_: (changes, []))
+    monkeypatch.setattr(sandbox, "monotonic", lambda: next(times))
+    monkeypatch.setattr(sandbox.Process, "run", run)
+    assert cli.review(tmp_path, "main", Reviewer(), sandbox.Process(), False) == 1
+    # Import, reviewer's trial, final proof and the same proof on the old version.
+    assert limits == [60, 65, 65, 65, 60, 13, 13, 13]
+
+
 def test_code_that_does_not_load_is_not_a_bug(folder, review, capsys):
     write(folder, {"src/maths/half.py": "import no_such_package\n" + NEW})
     assert review() == 2
