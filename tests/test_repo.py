@@ -135,6 +135,9 @@ def test_moved_new_and_odd_files_are_found(folder, git):
         (".ci/class.py", [], "_ci.class_"),
         ("load-data.py", ["load_data.py", "src/load_data_/x.py"], "load_data__"),
         ("src/load-data/__init__.py", ["src/load-data/__init__.py"], "load_data"),
+        ("signal.py", [], "signal_"),
+        ("types/x.py", [], "types_.x"),
+        ("shop/signal.py", ["shop/__init__.py"], "shop.signal"),
     ],
 )
 def test_the_name_for_import(name, files, module):
@@ -549,6 +552,7 @@ def test_no_findings_creates_no_test_directory(folder, git):
     "files",
     [
         {"load-data.py": "X = 1\n"},
+        {"signal.py": "X = 1\n"},
         # A relative import needs the package, also when its folder has such a name.
         {"my-pkg/__init__.py": "", "my-pkg/b.py": "X = 1\n", "my-pkg/a-b.py": "from .b import X\n"},
         {"load-data/main.py": "X = 1\n"},

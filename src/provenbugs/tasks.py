@@ -1,5 +1,6 @@
 """Load the tasks. Each one is a code change in two versions: one correct, one with a bug."""
 
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher, unified_diff
@@ -48,7 +49,8 @@ class Change:
         found, path = [], PurePosixPath(self.root)
         for part in parts:
             path /= part
-            found.append((_python_name(part, taken), path))
+            reserved = frozenset() if found else sys.stdlib_module_names
+            found.append((_python_name(part, taken, reserved), path))
         # The last part is the file itself, unless it stands for its folder.
         if found and inside.name != "__init__":
             found[-1] = (found[-1][0], PurePosixPath(self.file))
@@ -93,14 +95,14 @@ class Task:
         return {n for n in lines if code[n - 1] and not code[n - 1].startswith(("import", "from"))}
 
 
-def _python_name(part: str, taken: set[str]) -> str:
+def _python_name(part: str, taken: set[str], reserved: frozenset[str]) -> str:
     """Return a name that `import` accepts, such as _0001_initial for 0001_initial."""
-    if part.isidentifier() and not iskeyword(part):
+    if part.isidentifier() and not iskeyword(part) and part not in reserved:
         return part
     name = "".join(c if f"_{c}".isidentifier() else "_" for c in part)
     if not name[:1].isidentifier():
         name = f"_{name}"
-    while iskeyword(name) or name in taken:
+    while iskeyword(name) or name in taken or name in reserved:
         name += "_"
     return name
 
