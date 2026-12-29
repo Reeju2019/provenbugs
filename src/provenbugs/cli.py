@@ -88,6 +88,9 @@ def review(
                 left_out.append(f"{change.file}: {error}")
                 error.close()
                 continue
+            except reviewers.BadReplyError as error:
+                left_out.append(f"{change.file}: {error}")
+                continue
             except reviewers.AnswerTimeoutError:
                 reason = "the model took longer than the time limit, try a longer --timeout"
                 left_out.append(f"{change.file}: {reason}")
@@ -237,7 +240,7 @@ def main(arguments: list[str] | None = None) -> int:
         print("provenbugs: stopped", file=sys.stderr)
         return 130
     except (OSError, ValueError, SandboxError) as error:
-        print(f"provenbugs: {error}", file=sys.stderr)
+        print(f"provenbugs: {one_line(str(error))}", file=sys.stderr)
         return 2
 
 

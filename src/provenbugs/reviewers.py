@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from http.client import IncompleteRead
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -121,6 +122,10 @@ ANSWER_MINUTES = 30
 
 class AnswerTimeoutError(TimeoutError):
     """The server was reached, but the answer of the model took too long."""
+
+
+class BadReplyError(ValueError):
+    """The server answered, but the reply could not be used."""
 
 
 @dataclass
@@ -276,7 +281,11 @@ class Ollama:
         )
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-                return json.load(response)
+                reply = json.load(response)
+        except IncompleteRead as error:
+            raise BadReplyError("incomplete reply from Ollama") from error
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise BadReplyError("invalid JSON from Ollama") from error
         except urllib.error.HTTPError as error:
             if path == "/api/chat" and error.code == 404:
                 raise ValueError(
@@ -288,6 +297,11 @@ class Ollama:
                 f"Cannot connect to Ollama at {self.address}. Start Ollama (ollama serve). "
                 f"{error.reason}"
             ) from error
+        if not isinstance(reply, dict):
+            raise BadReplyError("expected a JSON object from Ollama")
+        if isinstance(reply.get("error"), str) and reply["error"]:
+            raise BadReplyError(f"Ollama: {_clean(reply['error'])}")
+        return reply
 
     def _ask(self, messages: list[dict], schema: dict, review: Review) -> str:
         """Send the messages, add time and tokens to the review and return the answer."""
@@ -310,10 +324,13 @@ class Ollama:
         except TimeoutError as error:
             # A timeout while connecting arrives as URLError, so the server was reached.
             raise AnswerTimeoutError(*error.args) from error
+        message = reply.get("message")
+        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+            raise BadReplyError("missing message content from Ollama")
         review.seconds = round(review.seconds + time.monotonic() - start, 1)
         review.tokens_in += reply.get("prompt_eval_count", 0)
         review.tokens_out += reply.get("eval_count", 0)
-        review.answers.append(reply["message"]["content"])
+        review.answers.append(message["content"])
         return review.answers[-1]
 
 
