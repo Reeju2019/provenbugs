@@ -132,7 +132,7 @@ Most files took between one and a half and five minutes on GitHub's computers, w
 
 `review` waits up to 30 minutes for each answer of the model. A file whose answer takes longer is listed as not reviewed, and the review goes on. Change the limit with `--timeout MINUTES`.
 
-A file or folder whose name is not a Python name, such as `load-data.py` or `0001_initial.py`, is imported in the test under a name made from it: `load_data` or `_0001_initial`.
+A file or folder whose name is not a Python name, such as `load-data.py` or `0001_initial.py`, is imported in the test under a name made from it: `load_data` or `_0001_initial`. The same goes for a file or folder at the top with the name of a module of Python: `signal.py` is imported as `signal_`.
 
 It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name an image that has them, and pytest, with `--image`.
 

@@ -42,12 +42,14 @@ def folder(tmp_path, git):
     return tmp_path
 
 
-@pytest.mark.parametrize("name", ["shop_test.py", "test/helpers.py", "pkg/test/util.py"])
+@pytest.mark.parametrize(
+    "name", ["shop_test.py", "shop/tests.py", "test/helpers.py", "pkg/test/util.py"]
+)
 def test_pytest_suffix_and_test_directories_are_skipped(name):
     assert repo._is_test(name)
 
 
-@pytest.mark.parametrize("name", ["contest.py", "latest.py", "pkg/tester/shop.py"])
+@pytest.mark.parametrize("name", ["contest.py", "latest.py", "pkg/tester/shop.py", "shop/test.py"])
 def test_similar_source_names_are_reviewed(name):
     assert not repo._is_test(name)
 
@@ -133,6 +135,9 @@ def test_moved_new_and_odd_files_are_found(folder, git):
         (".ci/class.py", [], "_ci.class_"),
         ("load-data.py", ["load_data.py", "src/load_data_/x.py"], "load_data__"),
         ("src/load-data/__init__.py", ["src/load-data/__init__.py"], "load_data"),
+        ("signal.py", [], "signal_"),
+        ("types/x.py", [], "types_.x"),
+        ("shop/signal.py", ["shop/__init__.py"], "shop.signal"),
     ],
 )
 def test_the_name_for_import(name, files, module):
@@ -204,6 +209,44 @@ def test_a_clone_with_only_origin_main(folder, tmp_path_factory):
     assert repo.default_base(clone) == "origin/main"
     (change,), _ = repo.changes(clone, repo.default_base(clone))
     assert change.file == "src/maths/half.py"
+
+
+def test_a_shallow_clone_needs_more_history(folder, tmp_path_factory, capsys):
+    clone = tmp_path_factory.mktemp("shallow")
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "-q",
+            "--depth=1",
+            "--no-single-branch",
+            "-b",
+            "topic",
+            folder.as_uri(),
+            clone,
+        ],
+        check=True,
+    )
+    assert review_silently(clone, "--base", "origin/main") == 2
+    error = capsys.readouterr().err
+    assert "shallow" in error and "git fetch --unshallow" in error
+    assert "fetch-depth: 0" in error
+    assert repo._git(clone, "rev-parse", "--is-shallow-repository").strip() == "true"
+
+
+def test_unrelated_histories_in_a_full_clone(folder, git, capsys):
+    git("switch", "-q", "--orphan", "other")
+    git("commit", "-qm", "Unrelated", "--allow-empty")
+    assert review_silently(folder, "--base", "main") == 2
+    error = capsys.readouterr().err
+    assert "no common commit" in error and "main" in error
+    assert "unshallow" not in error
+
+
+def test_git_not_installed(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert review_silently(tmp_path) == 2
+    assert "git is not installed" in capsys.readouterr().err
 
 
 def test_review_without_base_compares_with_master(folder, git, capsys):
@@ -547,6 +590,7 @@ def test_no_findings_creates_no_test_directory(folder, git):
     "files",
     [
         {"load-data.py": "X = 1\n"},
+        {"signal.py": "X = 1\n"},
         # A relative import needs the package, also when its folder has such a name.
         {"my-pkg/__init__.py": "", "my-pkg/b.py": "X = 1\n", "my-pkg/a-b.py": "from .b import X\n"},
         {"load-data/main.py": "X = 1\n"},

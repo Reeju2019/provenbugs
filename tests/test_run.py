@@ -17,6 +17,7 @@ from provenbugs.runs import read, stamp
 from provenbugs.sandbox import Process
 from provenbugs.score import Rate, pairs, score
 from provenbugs.site import site
+from provenbugs.tasks import Change
 
 FOLDER = Path(__file__).parent.parent / "tasks"
 PROOF = "from paging import last_page\nassert last_page(10, 10) == 1"
@@ -534,3 +535,29 @@ def test_reading_never_changes_the_file(finished, tmp_path, command, tail, statu
 
     assert cli.main(args) == status
     assert finished.read_bytes() == content
+
+
+def test_ctrl_c_stops_without_a_traceback(monkeypatch, capsys):
+    def interrupt(*arguments, **options):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "load", interrupt)
+    assert cli.main(["check"]) == 130
+    assert capsys.readouterr().err == "provenbugs: stopped\n"
+
+
+def test_ctrl_c_during_a_review_names_the_files_left(monkeypatch, tmp_path, capsys):
+    changes = [
+        Change("t", "d", name, "", "x = 1\n", {name: b"x = 1\n"}) for name in ("a.py", "b.py")
+    ]
+
+    class Interrupted:
+        def review(self, change, pressed, box):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.repo, "changes", lambda *arguments: (changes, []))
+    monkeypatch.setattr(cli.reviewers, "create", lambda *args, **options: Interrupted())
+    args = ["--no-sandbox", "review", "ollama:pretend", "--repo", str(tmp_path), "--base", "main"]
+
+    assert cli.main(args) == 130
+    assert "Not reviewed: a.py\nNot reviewed: b.py\n" in capsys.readouterr().out
