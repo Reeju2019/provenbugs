@@ -328,8 +328,8 @@ class Ollama:
         if not isinstance(message, dict) or not isinstance(message.get("content"), str):
             raise BadReplyError("missing message content from Ollama")
         review.seconds = round(review.seconds + time.monotonic() - start, 1)
-        review.tokens_in += reply.get("prompt_eval_count", 0)
-        review.tokens_out += reply.get("eval_count", 0)
+        review.tokens_in += reply.get("prompt_eval_count") or 0
+        review.tokens_out += reply.get("eval_count") or 0
         review.answers.append(message["content"])
         return review.answers[-1]
 
