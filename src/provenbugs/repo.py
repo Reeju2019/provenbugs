@@ -157,12 +157,23 @@ def _names(folder: Path, command: str, *arguments: str) -> list[str]:
 
 
 def _git(folder: Path, *arguments: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(folder), *arguments],
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(folder), *arguments],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except FileNotFoundError as error:
+        raise ValueError("git is not installed or is not on PATH") from error
+    # Only status 1 means that both commits exist but no common ancestor was found.
+    if arguments[0] == "merge-base" and done.returncode == 1:
+        if _git(folder, "rev-parse", "--is-shallow-repository").strip() == "true":
+            raise ValueError(
+                "this shallow clone is missing history. Run git fetch --unshallow "
+                "or set fetch-depth: 0 in actions/checkout."
+            )
+        raise ValueError(f"{arguments[1]} and HEAD have no common commit")
     if done.returncode:
         raise ValueError(done.stderr.strip() or f"git {arguments[0]} failed")
     return done.stdout

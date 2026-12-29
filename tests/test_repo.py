@@ -211,6 +211,44 @@ def test_a_clone_with_only_origin_main(folder, tmp_path_factory):
     assert change.file == "src/maths/half.py"
 
 
+def test_a_shallow_clone_needs_more_history(folder, tmp_path_factory, capsys):
+    clone = tmp_path_factory.mktemp("shallow")
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "-q",
+            "--depth=1",
+            "--no-single-branch",
+            "-b",
+            "topic",
+            folder.as_uri(),
+            clone,
+        ],
+        check=True,
+    )
+    assert review_silently(clone, "--base", "origin/main") == 2
+    error = capsys.readouterr().err
+    assert "shallow" in error and "git fetch --unshallow" in error
+    assert "fetch-depth: 0" in error
+    assert repo._git(clone, "rev-parse", "--is-shallow-repository").strip() == "true"
+
+
+def test_unrelated_histories_in_a_full_clone(folder, git, capsys):
+    git("switch", "-q", "--orphan", "other")
+    git("commit", "-qm", "Unrelated", "--allow-empty")
+    assert review_silently(folder, "--base", "main") == 2
+    error = capsys.readouterr().err
+    assert "no common commit" in error and "main" in error
+    assert "unshallow" not in error
+
+
+def test_git_not_installed(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert review_silently(tmp_path) == 2
+    assert "git is not installed" in capsys.readouterr().err
+
+
 def test_review_without_base_compares_with_master(folder, git, capsys):
     git("rm", "-qf", "long.py")
     git("branch", "-m", "main", "master")
