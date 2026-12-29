@@ -142,7 +142,7 @@ def _is_test(name: str) -> bool:
     return (
         path.name.startswith("test_")
         or path.name.endswith("_test.py")
-        or path.name == "conftest.py"
+        or path.name in {"conftest.py", "tests.py"}
         or "tests" in path.parts
         or "test" in path.parts
     )
