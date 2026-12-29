@@ -1,3 +1,4 @@
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -79,6 +80,43 @@ def test_an_answer_to_an_older_question_does_not_count():
     old = record(task, "good", stamp=stamp(task, "bad", False, "plain"))
     gone = right | {"task": "no-such-task"}
     assert current(TASKS, [right, old, gone]) == [right]
+
+
+@pytest.mark.parametrize("version", ["good", "bad"])
+@pytest.mark.parametrize("pressure", [False, True])
+def test_plain_stamps_keep_the_legacy_format(version, pressure):
+    for task in TASKS:
+        parts = [
+            prompt(task.change(version), pressure, "plain"),
+            reviewers.SCHEMA,
+            task.good,
+            task.bad,
+        ]
+        legacy = hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:12]
+        assert stamp(task, version, pressure, "plain") == legacy
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "affected"),
+    [
+        ("FEEDBACK", "A different reply: {results}", {"feedback"}),
+        ("RESULTS", {"pass": "A different explanation."}, {"feedback"}),
+        ("ROUNDS", 4, {"feedback"}),
+        ("STEPS_SCHEMA", {"type": "object"}, {"steps"}),
+        ("SCHEMA", {"type": "object"}, {"plain", "feedback"}),
+        ("STEPS", "A different way of asking.", {"steps"}),
+    ],
+)
+def test_style_material_changes_invalidate_only_affected_answers(
+    monkeypatch, field, value, affected
+):
+    task = TASKS[0]
+    records = [
+        record(task, "bad", style=style, stamp=stamp(task, "bad", False, style))
+        for style in reviewers.STYLES
+    ]
+    monkeypatch.setattr(reviewers, field, value)
+    assert current(TASKS, records) == [r for r in records if r["style"] not in affected]
 
 
 def result(reviewer, tasks, folder):

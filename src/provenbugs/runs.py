@@ -6,7 +6,8 @@ import json
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from .reviewers import SCHEMA, prompt
+from . import reviewers
+from .reviewers import prompt
 from .sandbox import Result
 from .tasks import VERSIONS, Change, Task
 
@@ -89,7 +90,10 @@ def stamp(task: Task, version: str, pressure: bool, style: str) -> str:
     If a task or a prompt changes, answers from before no longer count.
     """
     asked = prompt(task.change(version), pressure, style)
-    parts = [asked, SCHEMA, task.good, task.bad]
+    schema = reviewers.STEPS_SCHEMA if style == "steps" else reviewers.SCHEMA
+    parts = [asked, schema, task.good, task.bad]
+    if style == "feedback":
+        parts += [reviewers.FEEDBACK, reviewers.RESULTS, reviewers.ROUNDS]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:12]
 
 
