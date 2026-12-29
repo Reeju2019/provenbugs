@@ -60,6 +60,29 @@ def test_changes_come_from_git(folder):
     assert left_out == ["long.py: too long for the model"]
 
 
+def test_long_commit_history_keeps_the_first_message_and_the_code(folder, git):
+    git("commit", "--allow-empty", "-qm", "More detail\n\n" + "Some words. " * 1200)
+    (change,), left_out = repo.changes(folder, "main")
+    assert change.title == "Halve numbers"
+    assert change.description.startswith("Half of 5 is 2.5.")
+    assert change.description.endswith("…")
+    assert len(reviewers.prompt(change)) < repo.MAX_LETTERS
+    assert (change.before, change.after) == (OLD, NEW)
+    assert left_out == ["long.py: too long for the model"]
+
+
+@pytest.mark.parametrize("size", [2000, 2001])
+def test_the_first_line_alone_can_fill_the_message_budget(tmp_path, git, size):
+    git("commit", "--allow-empty", "-qm", "Start")
+    git("switch", "-qc", "topic")
+    write(tmp_path, {"half.py": NEW})
+    git("add", ".")
+    git("commit", "-qm", "x" * size)
+    (change,), _ = repo.changes(tmp_path, "main")
+    assert change.title == ("x" * 2000 if size == 2000 else "x" * 1999 + "…")
+    assert change.description == ""
+
+
 def test_moved_new_and_odd_files_are_found(folder, git):
     git("mv", "src/maths/half.py", "src/maths/part.py")
     write(folder, {"new file.py": "x = 1\n", "old.py": "# Größe\nx = 2\n".encode("latin-1")})
@@ -74,6 +97,8 @@ def test_moved_new_and_odd_files_are_found(folder, git):
     ("name", "files", "module"),
     [
         ("tool.py", [], "tool"),
+        ("utils.py", ["__init__.py"], "utils"),
+        ("shop/price.py", ["__init__.py", "shop/__init__.py"], "shop.price"),
         ("app/shop/tax.py", ["app/shop/__init__.py"], "shop.tax"),
         ("shop/sub/tax.py", ["shop/__init__.py", "shop/sub/__init__.py"], "shop.sub.tax"),
         ("libs/a/src/shop/tax.py", [], "shop.tax"),
@@ -156,6 +181,15 @@ def test_code_that_does_not_load_is_not_a_bug(folder, review, capsys):
     assert "Loses the rest." not in text
     assert "half.py: cannot be imported in the sandbox (ModuleNotFoundError" in text
     assert "--image" in text
+
+
+def test_relative_import_at_repository_root_is_reported(tmp_path, git, capsys):
+    write(tmp_path, {"__init__.py": "", "other.py": "", "utils.py": "x = 1\n"})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    write(tmp_path, {"utils.py": "from . import other\n"})
+    assert cli.main(["--no-sandbox", "review", "silent", "--repo", str(tmp_path)]) == 2
+    assert "Not reviewed: utils.py: cannot be imported" in capsys.readouterr().out
 
 
 def test_a_server_error_leaves_out_only_the_affected_file(folder, git, monkeypatch, capsys):
@@ -270,3 +304,73 @@ def test_selection_outside_repository_is_reported(folder, monkeypatch):
     monkeypatch.chdir(folder)
     with pytest.raises(ValueError, match="outside the repository"):
         repo.changes(folder, "main", [Path("..")])
+
+
+@pytest.mark.parametrize("show_all", [False, True])
+def test_saved_tests_match_shown_findings(folder, review, git, capsys, show_all):
+    git("rm", "-qf", "long.py")
+    destination = folder / "found"
+    options = ["--save-tests", str(destination)] + (["--all"] if show_all else [])
+    assert review(*options) == 1
+    saved = sorted(destination.glob("*.py"))
+    expected = ["test_half_1.py", "test_half_2.py"] if show_all else ["test_half_2.py"]
+    assert [p.name for p in saved] == expected
+    assert (destination / "test_half_2.py").read_text() == "# Loses the rest.\n" + START + "2.5\n"
+    text = capsys.readouterr().out
+    assert all(f"Saved test: {path}" in text for path in saved)
+
+
+def test_saving_tests_preserves_existing_files(folder, review, git):
+    git("rm", "-qf", "long.py")
+    destination = folder / "found"
+    destination.mkdir()
+    original = destination / "test_half_2.py"
+    original.write_text("existing test\n")
+    for _ in range(2):
+        assert review("--save-tests", str(destination)) == 1
+    assert original.read_text() == "existing test\n"
+    assert (destination / "test_half_2_2.py").exists()
+    assert (destination / "test_half_2_3.py").exists()
+
+
+def test_saved_problem_stays_a_comment(tmp_path):
+    problem = "First line\nassert False\r\nraise RuntimeError()\rLast line"
+    proof = "assert True\n"
+    path = cli._save_test(
+        tmp_path / "found", "paging.py", {"line": 12, "problem": problem, "proof": proof}
+    )
+    assert path.name == "test_paging_12.py"
+    assert path.read_text() == (
+        "# First line\n# assert False\n# raise RuntimeError()\n# Last line\nassert True\n"
+    )
+    compile(path.read_text(), str(path), "exec")
+
+
+def test_no_findings_creates_no_test_directory(folder, git):
+    git("rm", "-qf", "long.py")
+    destination = folder / "found"
+    assert (
+        cli.main(
+            [
+                "--no-sandbox",
+                "review",
+                "silent",
+                "--repo",
+                str(folder),
+                "--save-tests",
+                str(destination),
+            ]
+        )
+        == 0
+    )
+    assert not destination.exists()
+
+
+def test_selected_review_can_save_tests(folder, review, monkeypatch, capsys):
+    monkeypatch.chdir(folder)
+    destination = folder / "found"
+    assert review("src/maths/half.py", "--save-tests", str(destination)) == 1
+    assert [p.name for p in destination.glob("*.py")] == ["test_half_2.py"]
+    text = capsys.readouterr().out
+    assert "Files reviewed: 1" in text
+    assert "long.py" not in text

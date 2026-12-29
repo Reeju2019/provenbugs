@@ -5,6 +5,7 @@ import socket
 import threading
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,13 @@ from provenbugs.site import site
 
 FOLDER = Path(__file__).parent.parent / "tasks"
 PROOF = "from paging import last_page\nassert last_page(10, 10) == 1"
+
+
+def test_version_without_a_command(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["--version"])
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out == f"provenbugs {metadata.version('provenbugs')}\n"
 
 
 class Model(BaseHTTPRequestHandler):
@@ -77,12 +85,46 @@ class Model(BaseHTTPRequestHandler):
         pass
 
 
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        (None, "http://127.0.0.1:11434"),
+        ("", "http://127.0.0.1:11434"),
+        ("192.168.1.5", "http://192.168.1.5:11434"),
+        ("192.168.1.5:1234", "http://192.168.1.5:1234"),
+        ("http://gpu:11434/", "http://gpu:11434"),
+        ("0.0.0.0", "http://127.0.0.1:11434"),  # noqa: S104 - input only
+        ("http://0.0.0.0:1234/", "http://127.0.0.1:1234"),
+        ("https://gpu/proxy/", "https://gpu/proxy"),
+        ("[::1]:1234", "http://[::1]:1234"),
+    ],
+)
+def test_ollama_host(monkeypatch, host, expected):
+    if host is None:
+        monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    else:
+        monkeypatch.setenv("OLLAMA_HOST", host)
+    assert reviewers.create("ollama:pretend").address == expected
+
+
+def test_invalid_ollama_host(monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "http://:11434")
+    with pytest.raises(ValueError, match="OLLAMA_HOST"):
+        reviewers.create("ollama:pretend")
+
+
+def test_explicit_ollama_address_overrides_environment(monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "gpu")
+    address = "http://127.0.0.1:1234"
+    assert reviewers.Ollama("pretend", address=address).address == address
+
+
 @pytest.fixture
 def ollama(monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
-    monkeypatch.setattr(reviewers.Ollama.__init__, "__defaults__", ("plain", address))
+    monkeypatch.setenv("OLLAMA_HOST", address)
     yield
     server.shutdown()
     server.server_close()

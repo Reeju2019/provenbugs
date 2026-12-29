@@ -88,6 +88,8 @@ No AI judges another AI. Every score comes from running tests, so the same answe
 
 You need Python 3.11 or later, [Docker](https://docs.docker.com/get-docker/), and [Ollama](https://ollama.com).
 
+By default, provenbugs uses Ollama at `http://127.0.0.1:11434`. To use another server, set `OLLAMA_HOST` (for example, `http://gpu:11434`). Your code is sent to that address for review.
+
 **Review your own changes.** This compares the current state of a repository with its `main` branch:
 
 ```bash
@@ -114,6 +116,15 @@ src/shop/paging.py:16: The function returns an incorrect page number when the to
     from shop.paging import last_page
     assert last_page(20, 10) == 2
 ```
+
+Keep the tests from displayed findings with `--save-tests`:
+
+```bash
+provenbugs review ollama:qwen3.5:9b --save-tests found
+```
+
+Each test file starts with the problem as a comment. Existing files are kept, and the saved
+paths are listed at the end. With `--all`, tests from all displayed findings are saved.
 
 **What to expect:** in the benchmark, qwen3.5:9b asked in this way proved 17 of 48 bugs, and after the filter it still complained about 4 of 48 correct changes. The `review` command itself was tried on the first six pairs: it proved 4 of the 6 bugs, and raised no false alarm in the 4 correct changes that it finished. So silence does not mean that your code is right.
 

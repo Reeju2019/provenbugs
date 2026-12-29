@@ -122,10 +122,17 @@ def test_simple_reviewers_solve_nothing(name, tmp_path):
     assert got.false_alarm.hits == loud
 
 
-def test_ruff_reports_only_new_lines():
+def test_ruff_reports_only_new_lines(monkeypatch):
+    monkeypatch.setenv("PATH", "")
     change = project({"a.py": "import os\n\n\ndef f(x=[]):\n    return x\n"})
     found = reviewers.create("ruff").review(change, False, None).findings
     assert [(f["line"], f["problem"][:4]) for f in found] == [(1, "F401"), (4, "B006")]
+
+
+def test_ruff_missing_from_python_environment(monkeypatch):
+    monkeypatch.setattr(reviewers, "find_spec", lambda name: None)
+    with pytest.raises(ValueError, match=r'pip install -e "\.\[dev\]"'):
+        reviewers.create("ruff").review(project({"a.py": "import os\n"}), False, None)
 
 
 def test_a_test_that_reads_the_file_proves_nothing():

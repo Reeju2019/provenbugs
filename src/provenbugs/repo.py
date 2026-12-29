@@ -8,6 +8,8 @@ from .tasks import Change
 
 # Longer prompts do not fit into the memory that the model gets.
 MAX_LETTERS = 12_000
+# Keep the start of the commit history without crowding out the code.
+MAX_MESSAGE = 2_000
 # Tests get the other files of the repository too, but not videos or databases.
 MAX_FILE = 1_000_000
 MAX_ALL = 40_000_000
@@ -25,6 +27,8 @@ def changes(
     names = _names(folder, "ls-files", "--cached", "--others", "--exclude-standard")
     files = _read(folder, names)
     message = _git(folder, "log", "--reverse", "--format=%B", f"{start}..HEAD").strip()
+    if len(message) > MAX_MESSAGE:
+        message = message[: MAX_MESSAGE - 1] + "…"
     title, _, description = message.partition("\n")
 
     # Without renames, a file that was moved counts as new.
@@ -96,7 +100,8 @@ def _root(name: str, files: dict[str, bytes]) -> str:
         if parent.name == "src" and str(parent / "__init__.py") not in files:
             return str(parent)
     if str(parents[0] / "__init__.py") in files:
-        return next(str(p) for p in parents if str(p / "__init__.py") not in files)
+        # The repository root itself may also contain __init__.py.
+        return next((str(p) for p in parents if str(p / "__init__.py") not in files), ".")
     return "."
 
 

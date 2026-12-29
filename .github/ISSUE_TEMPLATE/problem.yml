@@ -11,4 +11,5 @@ body:
   - type: input
     id: where
     attributes:
-      label: Operating system, Python version and model
+      label: Operating system, Python version, provenbugs version and model
+      description: Run `provenbugs --version` to see the installed version.
