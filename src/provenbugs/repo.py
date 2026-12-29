@@ -49,7 +49,7 @@ def changes(
     changed = _names(folder, "diff", "--name-only", "--no-renames", "--diff-filter=AM", start)
     changed += _names(folder, "ls-files", "--others", "--exclude-standard")
     found, left_out = [], []
-    selected = []
+    selected, scopes = [], []
     for path in paths or []:
         absolute = Path(os.path.abspath(path))
         # Git gives the real folder, and people can come through a link.
@@ -70,6 +70,7 @@ def changes(
         if not any(name.endswith(".py") and not _is_test(name) for name in matches):
             raise ValueError(f"{path}: no changed Python source files")
         selected.extend(matches)
+        scopes.append((relative, absolute.is_dir()))
     for name in sorted(set(selected if paths else changed)):
         if not name.endswith(".py") or _is_test(name):
             continue
@@ -92,7 +93,36 @@ def changes(
             left_out.append(f"{name}: too long for the model")
         elif change.after.strip():
             found.append(change)
-    return found, left_out
+    return found, left_out, _not_reviewed(folder, start, changed, scopes if paths else None)
+
+
+def _not_reviewed(
+    folder: Path, start: str, changed: list[str], scopes: list[tuple[str, bool]] | None
+) -> str:
+    """Name the deleted and test Python files among the changes, which are not reviewed."""
+    deleted = _names(folder, "diff", "--name-only", "--no-renames", "--diff-filter=D", start)
+
+    def wanted(name: str) -> bool:
+        return name.endswith(".py") and (
+            scopes is None
+            or any(
+                name == relative
+                or (is_dir and (relative == "." or name.startswith(relative + "/")))
+                for relative, is_dir in scopes
+            )
+        )
+
+    gone = {name for name in deleted if wanted(name) and not _is_test(name)}
+    tests = {name for name in [*changed, *deleted] if wanted(name) and _is_test(name)}
+    parts = [
+        f"{count} {kind} file{'' if count == 1 else 's'}"
+        for count, kind in ((len(gone), "deleted"), (len(tests), "test"))
+        if count
+    ]
+    if not parts:
+        return ""
+    verb = "is" if len(gone) + len(tests) == 1 else "are"
+    return f"{' and '.join(parts)} {verb} not reviewed"
 
 
 def _read(folder: Path, names: list[str]) -> dict[str, bytes]:

@@ -64,9 +64,12 @@ def review(
 
     Return 0 if there is nothing to say, 1 if there are findings, and 2 if a file was not reviewed.
     """
-    changes, left_out = repo.changes(folder, base, paths)
+    changes, left_out, not_reviewed = repo.changes(folder, base, paths)
     if not changes and not left_out:
-        print(f"No Python file has changed since {base}.")
+        if not_reviewed:
+            print(f"Nothing to review since {base}: {not_reviewed}.")
+        else:
+            print(f"No Python file has changed since {base}.")
         return 0
     shown = hidden = reviewed = 0
     saved = []
@@ -125,6 +128,8 @@ def review(
         print("A failing test can also expect the wrong thing. Read it before you change the code.")
     print(f"Files reviewed: {reviewed}. Findings: {shown}.", end="")
     print(f" Hidden, because their own test does not fail: {hidden}." if hidden else "")
+    if not_reviewed:
+        print(f"Not reviewed: {not_reviewed}.")
     for reason in left_out:
         print(f"Not reviewed: {one_line(reason)}")
     if any("imported" in reason for reason in left_out):

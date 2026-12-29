@@ -55,7 +55,7 @@ def test_similar_source_names_are_reviewed(name):
 
 
 def test_changes_come_from_git(folder):
-    (change,), left_out = repo.changes(folder, "main")
+    (change,), left_out, _ = repo.changes(folder, "main")
     assert change.file == "src/maths/half.py"
     assert change.module == "maths.half"
     assert (change.title, change.description) == ("Halve numbers", "Half of 5 is 2.5.")
@@ -66,7 +66,7 @@ def test_changes_come_from_git(folder):
 
 def test_long_commit_history_keeps_the_first_message_and_the_code(folder, git):
     git("commit", "--allow-empty", "-qm", "More detail\n\n" + "Some words. " * 1200)
-    (change,), left_out = repo.changes(folder, "main")
+    (change,), left_out, _ = repo.changes(folder, "main")
     assert change.title == "Halve numbers"
     assert change.description.startswith("Half of 5 is 2.5.")
     assert change.description.endswith("…")
@@ -82,7 +82,7 @@ def test_the_first_line_alone_can_fill_the_message_budget(tmp_path, git, size):
     write(tmp_path, {"half.py": NEW})
     git("add", ".")
     git("commit", "-qm", "x" * size)
-    (change,), _ = repo.changes(tmp_path, "main")
+    (change,), _, _ = repo.changes(tmp_path, "main")
     assert change.title == ("x" * 2000 if size == 2000 else "x" * 1999 + "…")
     assert change.description == ""
 
@@ -97,7 +97,7 @@ def test_the_files_from_before_the_change(folder, git):
     git("rm", "-q", "big.bin", "notes.txt")
     git("mv", "src/maths/half.py", "src/maths/part.py")
     write(folder, {"new.py": "x = 1\n", "test_half.py": "x = 2\n"})
-    (new, part), _ = repo.changes(folder, "main")
+    (new, part), _, _ = repo.changes(folder, "main")
     assert new.before == part.before == ""
     assert sorted(new.before_files) == ["long.py", "notes.txt", "src/maths/half.py", "test_half.py"]
     assert new.before_files["test_half.py"] == b""
@@ -109,7 +109,7 @@ def test_moved_new_and_odd_files_are_found(folder, git):
     write(folder, {"new file.py": "x = 1\n", "old.py": "# Größe\nx = 2\n".encode("latin-1")})
     write(folder, {".gitignore": "secret.py\n", "secret.py": "key = 1\n"})
     # Started in a folder below the top, as people do.
-    found, _ = repo.changes(folder / "src", "main")
+    found, _, _ = repo.changes(folder / "src", "main")
     assert [c.file for c in found] == ["new file.py", "old.py", "src/maths/part.py"]
     assert "secret.py" not in found[0].files
 
@@ -163,7 +163,7 @@ def test_both_kinds_of_import_work(tmp_path, git, file, line, others):
     git("add", ".")
     git("commit", "-qm", "Start")
     write(tmp_path, {file: line + "\n"})
-    (change,), _ = repo.changes(tmp_path, "HEAD")
+    (change,), _, _ = repo.changes(tmp_path, "HEAD")
     proof = f"from {change.module} import URL\nassert URL == 1"
     assert sandbox.Process().run(change, proof) == ("pass", "")
 
@@ -207,7 +207,7 @@ def test_a_clone_with_only_origin_main(folder, tmp_path_factory):
     subprocess.run(["git", "clone", "-q", "-b", "topic", folder, clone], check=True)
     subprocess.run(["git", "-C", clone, "remote", "set-head", "origin", "main"], check=True)
     assert repo.default_base(clone) == "origin/main"
-    (change,), _ = repo.changes(clone, repo.default_base(clone))
+    (change,), _, _ = repo.changes(clone, repo.default_base(clone))
     assert change.file == "src/maths/half.py"
 
 
@@ -268,6 +268,57 @@ def test_nothing_to_review_names_the_base(folder, git, capsys, command):
 def test_a_given_base_is_used_as_it_is(folder, capsys):
     assert review_silently(folder, "--base", "topic") == 0
     assert capsys.readouterr().out == "No Python file has changed since topic.\n"
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (["rm", "-q", "a.py"], "1 deleted file is not reviewed"),
+        (["rm", "-q", "a.py", "b.py"], "2 deleted files are not reviewed"),
+        (["rm", "-q", "tests/test_a.py"], "1 test file is not reviewed"),
+        (
+            ["rm", "-q", "a.py", "tests/test_a.py"],
+            "1 deleted file and 1 test file are not reviewed",
+        ),
+    ],
+)
+def test_nothing_to_review_says_what_was_seen(tmp_path, git, capsys, change, said):
+    write(tmp_path, {"a.py": "x = 1\n", "b.py": "y = 2\n", "tests/test_a.py": "z = 3\n"})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    git("switch", "-qc", "topic")
+    git(*change)
+    git("commit", "-qm", "Remove")
+    assert review_silently(tmp_path, "--base", "main") == 0
+    assert capsys.readouterr().out == f"Nothing to review since main: {said}.\n"
+
+
+def test_only_test_files_changed_is_said(tmp_path, git, capsys):
+    write(tmp_path, {"a.py": "x = 1\n", "tests/test_a.py": "z = 3\n"})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    git("switch", "-qc", "topic")
+    write(tmp_path, {"tests/test_a.py": "z = 4\n", "conftest.py": "w = 5\n"})
+    git("add", ".")
+    git("commit", "-qm", "Tests only")
+    assert review_silently(tmp_path, "--base", "main") == 0
+    said = "Nothing to review since main: 2 test files are not reviewed.\n"
+    assert capsys.readouterr().out == said
+
+
+def test_deleted_and_test_files_are_named_after_a_review(tmp_path, git, capsys):
+    write(tmp_path, {"a.py": "x = 1\n", "b.py": "y = 2\n", "tests/test_a.py": "z = 3\n"})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    git("switch", "-qc", "topic")
+    git("rm", "-q", "a.py")
+    write(tmp_path, {"b.py": "y = 3\n", "tests/test_a.py": "z = 4\n"})
+    git("add", ".")
+    git("commit", "-qm", "Change b, remove a")
+    assert review_silently(tmp_path, "--base", "main") == 0
+    out = capsys.readouterr().out
+    assert "Files reviewed: 1. Findings: 0." in out
+    assert out.endswith("Not reviewed: 1 deleted file and 1 test file are not reviewed.\n")
 
 
 @pytest.mark.parametrize(
@@ -627,7 +678,7 @@ def test_review_of_a_file_with_a_dash(tmp_path, git, capsys, code, status):
 @pytest.mark.parametrize("selection", ["src/maths/half.py", "src", "src/maths", "."])
 def test_selected_paths_keep_repository_files(folder, monkeypatch, selection):
     monkeypatch.chdir(folder)
-    found, left_out = repo.changes(folder, "main", [Path(selection)])
+    found, left_out, _ = repo.changes(folder, "main", [Path(selection)])
     assert [c.file for c in found] == ["src/maths/half.py"]
     assert found[0].files["notes.txt"] == b"Hi"
     assert "long.py" in found[0].files
@@ -637,7 +688,7 @@ def test_selected_paths_keep_repository_files(folder, monkeypatch, selection):
 def test_multiple_paths_and_overlapping_folders(folder, monkeypatch):
     monkeypatch.chdir(folder)
     write(folder, {"src/other.py": "x = 1\n", "unselected.py": "x = 2\n"})
-    found, left_out = repo.changes(folder, "main", [Path("src"), Path("src/maths/half.py")])
+    found, left_out, _ = repo.changes(folder, "main", [Path("src"), Path("src/maths/half.py")])
     assert [c.file for c in found] == ["src/maths/half.py", "src/other.py"]
     assert "unselected.py" in found[0].files
     assert left_out == []
@@ -653,7 +704,7 @@ def test_selected_paths_through_a_link(folder, tmp_path_factory):
 
 def test_selected_paths_from_subfolder(folder, monkeypatch):
     monkeypatch.chdir(folder / "src")
-    (change,), left_out = repo.changes(Path("."), "main", [Path("maths") / "half.py"])
+    (change,), left_out, _ = repo.changes(Path("."), "main", [Path("maths") / "half.py"])
     assert change.file == "src/maths/half.py"
     assert left_out == []
 
