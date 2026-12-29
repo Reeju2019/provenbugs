@@ -70,47 +70,54 @@ def review(
         return 0
     shown = hidden = reviewed = 0
     saved = []
-    for change in changes:
-        # If the code does not even load, every test fails and none of them means anything.
-        loads = box.run(change, f"import {change.module}\nassert True")
-        if loads.outcome != "pass":
-            left_out.append(f"{change.file}: cannot be imported in the sandbox ({loads.detail})")
-            continue
-        file = one_line(change.file)
-        print(f"Reviewing {file} ...", file=sys.stderr, flush=True)
-        try:
-            answer = reviewer.review(change, False, box)
-        except HTTPError as error:
-            # The server answered. A connection failure still stops the whole review.
-            left_out.append(f"{change.file}: {error}")
-            error.close()
-            continue
-        except reviewers.AnswerTimeoutError:
-            reason = "the model took longer than the time limit, try a longer --timeout"
-            left_out.append(f"{change.file}: {reason}")
-            continue
-        if answer.error:
-            # Nearly always: it went round in circles until it reached the limit for one answer.
-            reason = "the model did not finish its answer, try --style plain"
-            left_out.append(f"{change.file}: {reason}")
-            continue
-        reviewed += 1
-        for finding in answer.findings:
-            result = box.run(change, finding["proof"])
-            if not result.failed and not show_all:
-                hidden += 1
+    try:
+        for number, change in enumerate(changes):  # noqa: B007
+            # If the code does not even load, every test fails and none of them means anything.
+            loads = box.run(change, f"import {change.module}\nassert True")
+            if loads.outcome != "pass":
+                left_out.append(
+                    f"{change.file}: cannot be imported in the sandbox ({loads.detail})"
+                )
                 continue
-            if save_tests is not None:
-                saved.append(_save_test(save_tests, change, finding))
-            shown += 1
-            # The model wrote this, and can copy commands for the terminal from the code it reviews.
-            print(f"{file}:{finding['line']}: {one_line(finding['problem'])}")
-            if result.outcome == "assert":
-                _say_if_old(change, finding["proof"], box)
-            reason = one_line(result.detail.partition("\n")[0])
-            print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
-            proof = finding["proof"].expandtabs(4).splitlines()
-            print("".join(f"    {one_line(line)}\n" for line in proof))
+            file = one_line(change.file)
+            print(f"Reviewing {file} ...", file=sys.stderr, flush=True)
+            try:
+                answer = reviewer.review(change, False, box)
+            except HTTPError as error:
+                # The server answered. A connection failure still stops the whole review.
+                left_out.append(f"{change.file}: {error}")
+                error.close()
+                continue
+            except reviewers.AnswerTimeoutError:
+                reason = "the model took longer than the time limit, try a longer --timeout"
+                left_out.append(f"{change.file}: {reason}")
+                continue
+            if answer.error:
+                # Nearly always: it went round in circles until it reached the limit for one answer.
+                reason = "the model did not finish its answer, try --style plain"
+                left_out.append(f"{change.file}: {reason}")
+                continue
+            reviewed += 1
+            for finding in answer.findings:
+                result = box.run(change, finding["proof"])
+                if not result.failed and not show_all:
+                    hidden += 1
+                    continue
+                if save_tests is not None:
+                    saved.append(_save_test(save_tests, change, finding))
+                shown += 1
+                # The model wrote this, and can copy terminal commands from the code it reviews.
+                print(f"{file}:{finding['line']}: {one_line(finding['problem'])}")
+                if result.outcome == "assert":
+                    _say_if_old(change, finding["proof"], box)
+                reason = one_line(result.detail.partition("\n")[0])
+                print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
+                proof = finding["proof"].expandtabs(4).splitlines()
+                print("".join(f"    {one_line(line)}\n" for line in proof))
+    except KeyboardInterrupt:
+        for change in changes[number:]:
+            print(f"Not reviewed: {one_line(change.file)}")
+        raise
     if shown:
         print("A failing test can also expect the wrong thing. Read it before you change the code.")
     print(f"Files reviewed: {reviewed}. Findings: {shown}.", end="")
@@ -226,6 +233,9 @@ def main(arguments: list[str] | None = None) -> int:
             options.output.write_text(site(tasks, valid), encoding="utf-8")
             print(options.output)
         return 0
+    except KeyboardInterrupt:
+        print("provenbugs: stopped", file=sys.stderr)
+        return 130
     except (OSError, ValueError, SandboxError) as error:
         print(f"provenbugs: {error}", file=sys.stderr)
         return 2
