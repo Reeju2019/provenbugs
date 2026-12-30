@@ -248,3 +248,10 @@ def test_files_can_import_each_other(box):
     assert change.module == "shop.price"
     result = box.run(change, "from shop.price import tax\nassert tax(1)")
     assert result == ("crash", "ZeroDivisionError: division by zero")
+
+
+def test_without_docker_a_test_does_not_get_your_variables(monkeypatch):
+    # Without Docker the test runs on this computer, where people keep tokens in variables.
+    monkeypatch.setenv("DEPLOY_TOKEN", "made-up-token")
+    read = "import os\nassert os.environ.get('DEPLOY_TOKEN') is None, os.environ['DEPLOY_TOKEN']"
+    assert Process().run(HALF, read) == ("pass", "")

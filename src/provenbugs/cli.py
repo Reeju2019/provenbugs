@@ -283,7 +283,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-sandbox",
         action="store_true",
-        help="run tests without Docker; a model's tests then run with all your rights",
+        help="run tests without Docker; a model's tests can then read your files, use the network"
+        " and start programs",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="prove that every task has a bug and a correct twin")

@@ -179,6 +179,8 @@ Every task has a hidden test, which must fail on the bad version and pass on the
 
 A model's test is code from a stranger. It runs in a Docker container without network, without folders from your computer, and without rights, with 512 MB of memory and 10 seconds. The code goes in through standard input. What comes out is cut at 100,000 characters, and only five results are accepted. [The tests](tests/test_sandbox.py) try to break out of it, to fake a result and to fill the disk.
 
+`--no-sandbox` gives all of that up, so use it only for code and models that you trust. The test does not get your environment variables, where people keep keys and tokens, but this is not protection: it runs as you, so it can read your files (on Linux also the environment of your other programs), use the network and start programs.
+
 ## Limits
 
 - **Nobody checks the sentence.** A model can prove a bug with its test and still explain it wrongly. The page shows both, so you can judge.

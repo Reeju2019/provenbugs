@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import secrets
 import subprocess
 import sys
@@ -17,6 +18,20 @@ SECONDS = 10
 # More than Docker ever needs to start and stop a container.
 PATIENCE = 60
 LIMIT = 100_000
+# Without Docker, a test gets only the variables that Python needs to start and to behave the same.
+# People keep keys and tokens in the others.
+KEPT = (
+    "DYLD_LIBRARY_PATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LD_LIBRARY_PATH",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "TZ",
+)
 
 # A test can also "pass", or be "invalid" when it is broken itself.
 FAILED = {"assert", "crash", "timeout"}
@@ -52,7 +67,9 @@ def _paths(change: Change) -> list[str]:
     return [str(folder), *paths]
 
 
-def _run(command: list[str], change: Change, test: str) -> Result:
+def _run(
+    command: list[str], change: Change, test: str, env: dict[str, str] | None = None
+) -> Result:
     job = {
         "files": {name: base64.b64encode(data).decode() for name, data in change.files.items()},
         "paths": _paths(change),
@@ -60,9 +77,8 @@ def _run(command: list[str], change: Change, test: str) -> Result:
         "seconds": SECONDS,
         "aliases": change.aliases,
     }
-    with subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    ) as process:
+    pipe = subprocess.PIPE
+    with subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=pipe, env=env) as process:
         # Read only so much, and only for so long, whatever comes out.
         timer = threading.Timer(SECONDS + PATIENCE, process.kill)
         timer.start()
@@ -144,7 +160,11 @@ class Docker:
 
 
 class Process:
-    """A plain Python process. It protects nothing: use it only for code you trust."""
+    """A plain Python process. It is not a sandbox: use it only for code you trust.
+
+    The test can still read your files, use the network and start programs.
+    """
 
     def run(self, change: Change, test: str) -> Result:
-        return _run([sys.executable, "-B", "-I", "-c", INSIDE], change, test)
+        env = {name: os.environ[name] for name in KEPT if name in os.environ}
+        return _run([sys.executable, "-B", "-I", "-c", INSIDE], change, test, env)
