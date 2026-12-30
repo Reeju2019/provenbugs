@@ -44,8 +44,9 @@ def folder(tmp_path, git):  # noqa: F811
     return tmp_path
 
 
-def review(folder, *options, model="a"):
-    command = ["--no-sandbox", "review", f"ollama:{model}", "--repo", str(folder)]
+def review(folder, *options, model="a", paths=()):
+    # Paths come before the options, or Python 3.11 does not take them.
+    command = ["--no-sandbox", "review", f"ollama:{model}", *paths, "--repo", str(folder)]
     return cli.main([*command, "--base", "main", "--style", "plain", *options])
 
 
@@ -80,9 +81,9 @@ def test_the_tests_of_an_old_answer_run_again(folder, model, capsys):
     says["content"] = json.dumps({"findings": [finding]})
     write(folder, {"limits.py": "PRICE = 1\n", "shop.py": "from limits import PRICE\n"})
     only = str(folder / "shop.py")
-    assert review(folder, only) == 1
+    assert review(folder, paths=[only]) == 1
     write(folder, {"limits.py": "PRICE = 2\n"})
-    assert review(folder, only) == 0
+    assert review(folder, paths=[only]) == 0
     assert len(asked) == 1
     assert "Hidden, because their own test does not fail: 1." in capsys.readouterr().out
 
