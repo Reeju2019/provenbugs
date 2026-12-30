@@ -76,15 +76,26 @@ def review(
     report = Report()
     for reason in left_out:
         report.leave_out(*reason.rpartition(": ")[::2])
-    say = print if form == "text" else _say_nothing
-    # An annotation is printed at once, so that it is not lost if the job runs out of time.
-    note = _print_annotation if form == "github" else _say_nothing
+
+    def say(*words, **options) -> None:
+        """Print for people, where the output is not for a program."""
+        if form == "text":
+            print(*words, **options)
+
+    def note(finding: dict) -> None:
+        # An annotation is printed at once, so that it is not lost if the job runs out of time.
+        if form == "github":
+            print(output.annotation(finding, one_line), flush=True)
+
     saved = []
     needs_packages = False
     if not changes and not left_out:
         say(f"No Python file has changed since {one_line(base)}.")
     else:
-        options = (show_all, save_tests, report, saved, say, note)
+        # What is left after Ctrl+C. Standard output may be for a program, so it gets nothing
+        # that is not in its format.
+        stream = sys.stdout if form == "text" else sys.stderr
+        options = (show_all, save_tests, report, saved, say, note, stream)
         needs_packages = _look(changes, models, box, *options)
         _say_summary(report, needs_packages, say)
     for path in saved:
@@ -99,15 +110,7 @@ def review(
     return report.status
 
 
-def _say_nothing(*_, **__) -> None:
-    pass
-
-
-def _print_annotation(finding: dict) -> None:
-    print(output.annotation(finding, one_line), flush=True)
-
-
-def _look(changes, models, box, show_all, save_tests, report, saved, say, note) -> bool:
+def _look(changes, models, box, show_all, save_tests, report, saved, say, note, stream) -> bool:
     """Ask each model about each change. Return True if a package is missing in the sandbox."""
     several = len(models) > 1
     names = [getattr(model, "model", getattr(model, "name", "")) for model in models]
@@ -223,8 +226,6 @@ def _look(changes, models, box, show_all, save_tests, report, saved, say, note) 
                         **({"models": [name]} if several else {}),
                     )
     except KeyboardInterrupt:
-        # Standard output may be for a program, so it gets nothing that is not in its format.
-        stream = sys.stdout if say is print else sys.stderr
         for later in range(turn, len(models)):
             by = f" by {one_line(names[later])}" if several else ""
             for change in changes[number if later == turn else 0 :]:

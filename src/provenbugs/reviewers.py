@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from http.client import IncompleteRead
 from importlib.util import find_spec
@@ -258,7 +259,7 @@ def shown_address(address: str) -> str:
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-class Model:
+class Model(ABC):
     """A model behind a server. A subclass says how that server is asked."""
 
     # For messages: what the server is called and what to do if it cannot be reached.
@@ -292,8 +293,9 @@ class Model:
         """Return False if the server is known not to have this model."""
         return True
 
+    @abstractmethod
     def missing(self) -> str:
-        raise NotImplementedError
+        """Return what to tell someone whose server does not have this model."""
 
     def plain(self):
         """Return the same model asked in the style plain, or None if it is asked so already."""
@@ -337,9 +339,9 @@ class Model:
         """Return which version of the model this is, or "" if the server does not say."""
         return ""
 
+    @abstractmethod
     def _ask(self, messages: list[dict], schema: dict, review: Review) -> str:
         """Send the messages, add time and tokens to the review and return the answer."""
-        raise NotImplementedError
 
     def _chat(self, body: dict) -> dict:
         try:
