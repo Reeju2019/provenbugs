@@ -1,5 +1,6 @@
 """Load the tasks. Each one is a code change in two versions: one correct, one with a bug."""
 
+import ast
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -27,6 +28,19 @@ class Change:
     before_files: dict[str, bytes] = field(default_factory=dict)
     # Files of the repository that the tests cannot have: links, and what is too large.
     missing: tuple[str, ...] = ()
+    # The file as it was, under its old name, if the change moved it.
+    moved_from: "Change | None" = None
+
+    @property
+    def same_code(self) -> bool:
+        """Return True if Python reads the same code before and after the change."""
+        if not self.before:
+            return False
+        try:
+            old, new = (ast.dump(ast.parse(text)) for text in (self.before, self.after))
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return False
+        return old == new
 
     @property
     def module(self) -> str:

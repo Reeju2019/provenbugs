@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 from .tasks import Change
@@ -46,7 +47,8 @@ def changes(
         message = message[: MAX_MESSAGE - 1] + "…"
     title, _, description = message.partition("\n")
 
-    # Without renames, a file that was moved counts as new.
+    moved = _moved(folder, start)
+    # A moved file is under its new name among the added ones.
     changed = _names(folder, "diff", "--name-only", "--no-renames", "--diff-filter=AM", start)
     changed += _names(folder, "ls-files", "--others", "--exclude-standard")
     found, left_out = [], []
@@ -90,7 +92,11 @@ def changes(
             before_files=before_files,
             missing=missing,
         )
-        if len(change.after) + len(change.diff) > MAX_LETTERS:
+        old = moved.get(name)
+        if old in before_files:
+            change = _moved_from(change, old)
+        # Nothing has to be asked about a file that only moved, however long it is.
+        if len(change.after) + len(change.diff) > MAX_LETTERS and not change.same_code:
             left_out.append(f"{name}: too long for the model")
         elif change.after.strip():
             found.append(change)
@@ -125,6 +131,36 @@ def _files_at(folder: Path, start: str, files: dict[str, bytes]) -> dict[str, by
         if name.endswith(".py") or len(data) <= MAX_FILE:
             old[name] = data
     return old
+
+
+def _moved(folder: Path, start: str) -> dict[str, str]:
+    """Return the old name for each Python file that the change moved."""
+    options = ["--name-status", "--find-renames", "--diff-filter=R"]
+    fields = _names(folder, "diff", *options, start)
+    # Each entry is how alike the two are, then the old name and the new one.
+    return {
+        new: old for old, new in zip(fields[1::3], fields[2::3], strict=True) if old.endswith(".py")
+    }
+
+
+def _moved_from(change: Change, old: str) -> Change:
+    """Return the change of a file that moved from `old`, compared with what it was there."""
+    data = change.before_files[old]
+    there = replace(
+        change,
+        file=old,
+        before=_text(data),
+        after=_text(data),
+        files=change.before_files,
+        root=_root(old, change.before_files),
+    )
+    return replace(
+        change,
+        before=_text(data),
+        # The old code also under the new name, to see if a test failed before.
+        before_files=change.before_files | {change.file: data},
+        moved_from=there,
+    )
 
 
 def _root(name: str, files: dict[str, bytes]) -> str:

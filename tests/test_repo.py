@@ -98,7 +98,8 @@ def test_the_files_from_before_the_change(folder, git):
     git("mv", "src/maths/half.py", "src/maths/part.py")
     write(folder, {"new.py": "x = 1\n", "test_half.py": "x = 2\n"})
     (new, part), _ = repo.changes(folder, "main")
-    assert new.before == part.before == ""
+    assert new.before == ""
+    assert part.before == NEW and part.moved_from.file == "src/maths/half.py"
     assert sorted(new.before_files) == ["long.py", "notes.txt", "src/maths/half.py", "test_half.py"]
     assert new.before_files["test_half.py"] == b""
     assert new.before_files["src/maths/half.py"] == NEW.encode()
@@ -868,3 +869,70 @@ def test_a_change_that_breaks_the_import(tmp_path, git, monkeypatch, capsys, bef
         assert "breaks the import" not in text
         assert "Not reviewed: a.py: cannot be imported in the sandbox" in text
         assert ("--image" in text) == after.startswith("import no_such")
+
+
+FUNCTIONS = [f"def half_{n}(number):\n    return number / 2\n\n\n" for n in range(400)]
+# Longer than the model can read, and short enough for it.
+LONG, SHORT = "".join(FUNCTIONS), "".join(FUNCTIONS[:8])
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "lines"),
+    [
+        (LONG, LONG, set()),
+        (LONG, "# Moved.\n" + LONG, set()),
+        (SHORT, SHORT.replace("number / 2", "number // 2", 1), {2}),
+    ],
+)
+def test_a_moved_file_is_compared_with_what_it_was(tmp_path, git, before, after, lines):
+    write(tmp_path, {"a.py": before})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    (tmp_path / "shop").mkdir()
+    git("mv", "a.py", "shop/a.py")
+    write(tmp_path, {"shop/a.py": after})
+    # Renames are found also where git is told not to look for them.
+    git("config", "diff.renames", "false")
+    (change,), left_out = repo.changes(tmp_path, "main")
+    assert left_out == []
+    assert change.before == before
+    assert change.added_lines == ({1} if after.startswith("#") else lines)
+    assert change.moved_from.file == "a.py"
+    assert change.same_code == (not lines)
+    assert change.before_files["shop/a.py"] == change.before_files["a.py"] == before.encode()
+
+
+def test_a_bug_in_a_moved_file_from_before_is_marked(tmp_path, git, monkeypatch, capsys):
+    old = "def half(n):\n    return n // 2\n\n\ndef keep(n):\n    return n\n" * 3
+    write(tmp_path, {"a.py": old, "b.py": old.replace("half", "third")})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    git("mv", "a.py", "c.py")
+    write(tmp_path, {"c.py": old + "\n\nNEW = 1\n"})
+    git("mv", "b.py", "d.py")
+
+    class Reviewer:
+        def review(self, change, pressure, box):
+            proof = "from c import half\nassert half(5) == 2.5"
+            return reviewers.Review([{"line": 2, "problem": "Rounds.", "proof": proof}])
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Reviewer())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == 1
+    text = capsys.readouterr().out
+    assert "This test also fails without your change" in text
+    assert "Not asked, because the code only moved: d.py" in text
+
+
+def test_a_move_that_breaks_the_import_is_a_finding(tmp_path, git, capsys):
+    write(tmp_path, {"helper.py": "X = 1\n", "a.py": "import helper\n" + SHORT})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    (tmp_path / "shop").mkdir()
+    git("mv", "a.py", "shop/a.py")
+    git("mv", "helper.py", "shop/__init__.py")
+    command = ["--no-sandbox", "review", "silent", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == 1
+    assert (
+        "shop/a.py: This change breaks the import: ModuleNotFoundError" in capsys.readouterr().out
+    )

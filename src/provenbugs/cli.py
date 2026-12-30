@@ -1,7 +1,6 @@
 """Measure how well AI models review code, or let one review your own changes."""
 
 import argparse
-import ast
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -73,8 +72,10 @@ def review(
     shown = hidden = sandboxed = reviewed = 0
     saved = []
     # An answer takes minutes, and there is nothing to find where the code stays the same.
-    unchanged = [change.file for change in changes if _same_code(change)]
+    # A move can break an import, so a moved file is looked at first.
+    unchanged = [change.file for change in changes if change.same_code and not change.moved_from]
     changes = [change for change in changes if change.file not in unchanged]
+    only_moved = []
     needs_packages = False
     try:
         for number, change in enumerate(changes):  # noqa: B007
@@ -98,6 +99,9 @@ def review(
                     print("  No model was asked: the file could be imported before the change.")
                 else:
                     print("  No model was asked: Python cannot read the new file.")
+                continue
+            if change.same_code:
+                only_moved.append(change.file)
                 continue
             print(f"Reviewing {file} ...", file=sys.stderr, flush=True)
             try:
@@ -159,6 +163,9 @@ def review(
     if unchanged:
         names = ", ".join(map(one_line, unchanged))
         print(f"Not asked, because only comments or formatting changed: {names}")
+    if only_moved:
+        names = ", ".join(map(one_line, only_moved))
+        print(f"Not asked, because the code only moved: {names}")
     for reason in left_out:
         print(f"Not reviewed: {one_line(reason)}")
     if needs_packages:
@@ -166,18 +173,6 @@ def review(
     for path in saved:
         print(f"Saved test: {one_line(str(path))}")
     return 2 if left_out else 1 if shown else 0
-
-
-def _same_code(change: Change) -> bool:
-    """Return True if only comments, layout, line endings or the file mode changed."""
-    if not change.before:
-        return False
-    try:
-        old, new = (ast.dump(ast.parse(text)) for text in (change.before, change.after))
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        # Python cannot read one of them, so let the model look.
-        return False
-    return old == new
 
 
 def _from_outside(change: Change, loads: Result) -> bool:
@@ -221,11 +216,13 @@ def _breaks_import(change: Change, loads: Result, box) -> dict | None:
             # A newer Python than the one of the sandbox reads this.
             return None
     test = f"import {change.module}\nassert True\n"
-    if change.file in change.before_files:
+    before = change.moved_from
+    if before is None and change.file in change.before_files:
         before = replace(change, after=change.before, files=change.before_files)
-        if box.run(before, test).outcome != "pass":
+    if before is None:
+        if not broken:
             return None
-    elif not broken:
+    elif box.run(before, f"import {before.module}\nassert True").outcome != "pass":
         return None
     # A path into the sandbox, which only tells the reader where it was.
     detail = re.sub(r"\([^()]*[/\\]code[/\\]", "(", loads.detail)
