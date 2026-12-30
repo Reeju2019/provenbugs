@@ -103,7 +103,8 @@ def review(
             if change.same_code:
                 only_moved.append(change.file)
                 continue
-            print(f"Reviewing {file} ...", file=sys.stderr, flush=True)
+            count = f"{number + 1} of {len(changes)}"
+            print(f"Reviewing {count}: {file} ...", file=sys.stderr, flush=True)
             try:
                 answer = reviewer.review(change, False, box)
             except HTTPError as error:

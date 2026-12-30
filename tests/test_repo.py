@@ -345,7 +345,7 @@ def test_a_file_name_cannot_give_commands_to_the_terminal(folder, review, capsys
     write(folder, {"half.py": NEW, "half #\x1b[2J.py": NEW})
     assert review("--all") == 2
     text = "".join(capsys.readouterr())
-    assert "Reviewing half #�[2J.py ..." in text
+    assert "Reviewing 1 of 3: half #�[2J.py ..." in text
     assert "half #�[2J.py:2: Loses the rest." in text
     assert "\x1b" not in text
 
@@ -936,3 +936,13 @@ def test_a_move_that_breaks_the_import_is_a_finding(tmp_path, git, capsys):
     assert (
         "shop/a.py: This change breaks the import: ModuleNotFoundError" in capsys.readouterr().out
     )
+
+
+def test_the_files_are_counted_without_those_that_are_not_asked(tmp_path, git, capsys):
+    write(tmp_path, {"a.py": "x = 1\n", "b.py": "x = 1\n", "c.py": "x = 1\n"})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    write(tmp_path, {"a.py": "x = 2\n", "b.py": "x = 1  # same\n", "c.py": "x = 3\n"})
+    command = ["--no-sandbox", "review", "silent", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == 0
+    assert capsys.readouterr().err == "Reviewing 1 of 2: a.py ...\nReviewing 2 of 2: c.py ...\n"
