@@ -263,7 +263,13 @@ function detail() {
   const title = el("h2", "", task.title);
   title.id = "title";
   title.style.marginTop = "12px";
-  $("inside").replaceChildren(title, el("p", "", task.description), el("p", "", el("b", "", "The bug: "), task.bug),
+  const bug = el("p", "", el("b", "", "The bug: "), task.bug);
+  if (task.cwe) {
+    const link = el("a", "", `CWE-${task.cwe}`);
+    link.href = `https://cwe.mitre.org/data/definitions/${task.cwe}.html`;
+    bug.append(" (", link, ")");
+  }
+  $("inside").replaceChildren(title, el("p", "", task.description), bug,
     el("p", "soft", `Answers of ${reviewer.name}`), el("div", "twins", version(task, "bad"), version(task, "good")));
   $("dialog").scrollTop = 0;
 }

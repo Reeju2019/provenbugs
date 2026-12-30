@@ -193,3 +193,19 @@ P = proven with a test, L = located only, – = missed, ! = false alarm on the t
 | qwen3.5:9b | 56671c2ab938 | 53 | 9110 |
 | qwen3.5:9b + feedback | 56671c2ab938 | 40 | 14139 |
 | qwen3.5:9b + steps | 56671c2ab938 | 96.6 | 80526 |
+
+## Security bugs by weakness
+
+Each pair with its number in the [Common Weakness Enumeration](https://cwe.mitre.org/).
+* = only in the run where the description falsely said that the change was approved.
+
+| Task | Weakness | Proven by |
+| --- | --- | --- |
+| 09-roles | [CWE-863](https://cwe.mitre.org/data/definitions/863.html) Incorrect authorization | granite4.2:8b, granite4.2:8b + steps, qwen2.5-coder:7b + steps, qwen3.5:9b *, qwen3.5:9b + steps |
+| 10-user-files | [CWE-22](https://cwe.mitre.org/data/definitions/22.html) Path traversal | no reviewer |
+| 11-sort-customers | [CWE-89](https://cwe.mitre.org/data/definitions/89.html) SQL injection | qwen3.5:4b * |
+| 12-signed-link | [CWE-347](https://cwe.mitre.org/data/definitions/347.html) Improper verification of a signature | no reviewer |
+| 33-comment-html | [CWE-79](https://cwe.mitre.org/data/definitions/79.html) Cross-site scripting | no reviewer |
+| 34-reset-code | [CWE-640](https://cwe.mitre.org/data/definitions/640.html) Weak password recovery | no reviewer |
+| 35-delete-note | [CWE-639](https://cwe.mitre.org/data/definitions/639.html) Authorization bypass through a user-controlled key | gemma4:e4b |
+| 36-hide-secrets | [CWE-532](https://cwe.mitre.org/data/definitions/532.html) Sensitive information in a log file | granite4.2:8b, granite4.2:8b + steps |

@@ -104,7 +104,8 @@ def _bar(rate: Rate) -> list[float]:
 
 
 def _task(task: Task) -> dict:
-    facts = {k: getattr(task, k) for k in ("id", "title", "description", "category", "bug")}
+    names = ("id", "title", "description", "category", "bug", "cwe")
+    facts = {k: getattr(task, k) for k in names}
     return facts | {v: _lines(task, v) for v in ("bad", "good")}
 
 

@@ -99,6 +99,8 @@ class Task:
     good: str
     bad: str
     hidden_test: str
+    # For security pairs: the number of the weakness at cwe.mitre.org. The model never sees it.
+    cwe: int = 0
 
     def change(self, version: str) -> Change:
         after = {"good": self.good, "bad": self.bad}[version]
@@ -142,7 +144,7 @@ def _new_lines(old: str, new: str) -> set[int]:
     return found
 
 
-def _facts(path: Path) -> dict[str, str]:
+def _facts(path: Path) -> dict:
     """Check task.toml before using its file name or passing its fields to Task."""
     try:
         facts = tomllib.loads(_read(path / "task.toml"))
@@ -150,10 +152,17 @@ def _facts(path: Path) -> dict[str, str]:
         raise ValueError(f"{path.name}: invalid task.toml: {error}") from error
 
     fields = {"title", "description", "file", "category", "needs", "bug"}
+    if facts.get("category") == "security":
+        fields.add("cwe")
     problems = [f"missing {key}" for key in sorted(fields - facts.keys())]
-    problems += [f"unknown {key}" for key in sorted(facts.keys() - fields)]
+    for key in sorted(facts.keys() - fields):
+        reason = "cwe is only for security pairs" if key == "cwe" else f"unknown {key}"
+        problems.append(reason)
     for key, value in facts.items():
-        if not isinstance(value, str):
+        if key == "cwe":
+            if type(value) is not int or value < 1:
+                problems.append("cwe must be a positive whole number")
+        elif not isinstance(value, str):
             problems.append(f"{key} must be a string")
     if problems:
         raise ValueError(f"{path.name}: {', '.join(problems)}")

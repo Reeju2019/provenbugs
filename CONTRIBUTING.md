@@ -18,6 +18,8 @@ Copy a folder in [`tasks`](tasks) and give it the next number and a short name:
 | `hidden_test.py` | A test that fails on `bad` and passes on `good` |
 | `task.toml` | Title and description of the change, the kind of bug, and what the bug is |
 
+A pair of the kind `security` also has `cwe`, the number of its weakness at [cwe.mitre.org](https://cwe.mitre.org/), such as `cwe = 89`. No model sees it. If the number is new here, add its short name to `WEAKNESSES` in `report.py`.
+
 A good pair:
 
 - has exactly one bug, and nothing else in the change that a reviewer could criticise for a good reason
