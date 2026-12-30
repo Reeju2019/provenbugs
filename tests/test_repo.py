@@ -350,7 +350,7 @@ def test_a_file_name_cannot_give_commands_to_the_terminal(folder, review, capsys
 
 
 def test_an_error_cannot_give_commands_to_the_terminal(folder, review, capsys):
-    write(folder, {"src/maths/half.py": 'raise OSError("\\x1b[2J\\nother.py:1: Fine.")\n'})
+    write(folder, {"other/half.py": 'raise OSError("\\x1b[2J\\nother.py:1: Fine.")\n'})
     assert review() == 2
     text = capsys.readouterr().out
     assert "half.py: cannot be imported in the sandbox (OSError: �[2J other.py:1: Fine.)" in text
@@ -815,3 +815,56 @@ def test_a_failure_that_only_the_sandbox_causes_is_not_shown(tmp_path, git, monk
     assert cli.main([*command, "--all"]) == 1
     text = capsys.readouterr().out
     assert "This does not count: rows.csv is not in the sandbox" in text
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "said"),
+    [
+        ("x = 1\n", "def f()\n    pass\n", "a.py:1: This change breaks the import: SyntaxError:"),
+        ("x = 1\n", "x = 1\ny = nope\n", "This change breaks the import: NameError:"),
+        # A module or name of the project that the change removed or never had.
+        (
+            "x = 1\n",
+            "from shop.gone import x\n",
+            "This change breaks the import: ModuleNotFoundError",
+        ),
+        ("x = 1\n", "from shop import nope\n", "This change breaks the import: ImportError:"),
+        # It was broken before.
+        ("y = nope\n", "y = nope\nx = 1\n", None),
+        # A package that the change starts to use is not a bug in the code.
+        ("x = 1\n", "import no_such_package\n", None),
+        # The sandbox imports from a folder of its own.
+        ("x = 1\n", "from . import shop\n", None),
+        ("x = 1\n", "import os\nx = os.environ['NOT_SET_ANYWHERE']\n", None),
+        # A new file: only what no package and no setting can repair.
+        (None, "def f(:\n", "a.py:1: This change breaks the import: SyntaxError:"),
+        (None, "y = nope\n", None),
+    ],
+)
+def test_a_change_that_breaks_the_import(tmp_path, git, monkeypatch, capsys, before, after, said):
+    write(tmp_path, {"shop/__init__.py": ""} | ({} if before is None else {"a.py": before}))
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    write(tmp_path, {"a.py": after})
+
+    class Unused:
+        def review(self, change, pressure, box):
+            raise AssertionError("a file that cannot be imported needs no model")
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Unused())
+    found = tmp_path / "found"
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    status = cli.main([*command, "--save-tests", str(found)])
+    text = capsys.readouterr().out
+    if said:
+        assert status == 1
+        assert said in text and "Findings: 1." in text
+        assert "code/shop" not in text
+        (saved,) = found.iterdir()
+        (change,), _ = repo.changes(tmp_path, "main", [tmp_path / "a.py"])
+        assert sandbox.Process().run(change, saved.read_text()).outcome != "pass"
+    else:
+        assert status == 2
+        assert "breaks the import" not in text
+        assert "Not reviewed: a.py: cannot be imported in the sandbox" in text
+        assert ("--image" in text) == after.startswith("import no_such")

@@ -138,6 +138,8 @@ It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a f
 
 If the test of a finding also fails a check on your code as it was before the change, `review` says so: the bug may be old, or the test may expect the wrong thing. The finding still counts.
 
+If your change is why a file can no longer be imported, such as a syntax error or a name that no longer exists, that is a finding, and no model is asked about the file. A missing package is not: then the file is listed as not reviewed.
+
 The sandbox is not your computer. A test that fails because it reached for the network, or for a file that was not copied (a link, or one larger than 1 MB), does not count and is hidden like a test that passes. A network that the test itself replaces, to see what your code does when a connection is lost, is not held against it. If the code asked for an environment variable, for input or for a program that the sandbox does not have, the finding says that this may be the reason, and still counts.
 
 **Run the benchmark.** Without a graphics card, one model needs between half an hour and a night:

@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -74,16 +75,30 @@ def review(
     # An answer takes minutes, and there is nothing to find where the code stays the same.
     unchanged = [change.file for change in changes if _same_code(change)]
     changes = [change for change in changes if change.file not in unchanged]
+    needs_packages = False
     try:
         for number, change in enumerate(changes):  # noqa: B007
+            file = one_line(change.file)
             # If the code does not even load, every test fails and none of them means anything.
             loads = box.run(change, f"import {change.module}\nassert True")
             if loads.outcome != "pass":
-                left_out.append(
-                    f"{change.file}: cannot be imported in the sandbox ({loads.detail})"
-                )
+                needs_packages |= _from_outside(change, loads)
+                finding = _breaks_import(change, loads, box)
+                if finding is None:
+                    left_out.append(
+                        f"{change.file}: cannot be imported in the sandbox ({loads.detail})"
+                    )
+                    continue
+                if save_tests is not None:
+                    saved.append(_save_test(save_tests, change, finding))
+                shown += 1
+                where = file if finding["line"] is None else f"{file}:{finding['line']}"
+                print(f"{where}: {one_line(finding['problem'])}")
+                if change.file in change.before_files:
+                    print("  No model was asked: the file could be imported before the change.")
+                else:
+                    print("  No model was asked: Python cannot read the new file.")
                 continue
-            file = one_line(change.file)
             print(f"Reviewing {file} ...", file=sys.stderr, flush=True)
             try:
                 answer = reviewer.review(change, False, box)
@@ -146,7 +161,7 @@ def review(
         print(f"Not asked, because only comments or formatting changed: {names}")
     for reason in left_out:
         print(f"Not reviewed: {one_line(reason)}")
-    if any("imported" in reason for reason in left_out):
+    if needs_packages:
         print("Use --image with a Docker image that has pytest and the packages of your project.")
     for path in saved:
         print(f"Saved test: {one_line(str(path))}")
@@ -163,6 +178,59 @@ def _same_code(change: Change) -> bool:
         # Python cannot read one of them, so let the model look.
         return False
     return old == new
+
+
+def _from_outside(change: Change, loads: Result) -> bool:
+    """Return True if the import needs a package that is not part of the repository."""
+    kind, _, message = loads.detail.partition(": ")
+    if kind == "ModuleNotFoundError":
+        found = re.match(r"No module named '([\w.]+)'", message)
+    elif kind == "ImportError":
+        found = re.match(r"cannot import name '\w+' from '([\w.]+)'", message)
+    else:
+        return False
+    if not found:
+        return False
+    known = {
+        part.removesuffix(".py")
+        for name in [*change.files, *change.before_files]
+        for part in name.split("/")
+    }
+    known.update(name.partition(".")[0] for name in change.aliases)
+    return found[1].partition(".")[0] not in known
+
+
+def _breaks_import(change: Change, loads: Result, box) -> dict | None:
+    """Return a finding if the change itself is why the file cannot be imported, else None."""
+    # A sandbox is not a computer: it may lack a package, a variable or a program.
+    if loads.outcome == "timeout" or loads.limit or loads.hint or _from_outside(change, loads):
+        return None
+    # The sandbox imports from a folder of its own, so this says nothing about the project.
+    if "attempted relative import" in loads.detail:
+        return None
+    line = None
+    broken = loads.detail.partition(":")[0] in ("SyntaxError", "IndentationError", "TabError")
+    if broken:
+        try:
+            compile(change.after, change.file, "exec")
+        except SyntaxError as error:
+            line = error.lineno
+        except (ValueError, RecursionError, MemoryError):
+            pass
+        else:
+            # A newer Python than the one of the sandbox reads this.
+            return None
+    test = f"import {change.module}\nassert True\n"
+    if change.file in change.before_files:
+        before = replace(change, after=change.before, files=change.before_files)
+        if box.run(before, test).outcome != "pass":
+            return None
+    elif not broken:
+        return None
+    # A path into the sandbox, which only tells the reader where it was.
+    detail = re.sub(r"\([^()]*[/\\]code[/\\]", "(", loads.detail)
+    problem = f"This change breaks the import: {detail}"
+    return {"line": line, "problem": problem, "proof": test}
 
 
 def _once(change: Change, findings: list[dict]) -> list[dict]:
