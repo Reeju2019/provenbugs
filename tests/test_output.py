@@ -159,3 +159,10 @@ def test_annotations_appear_at_once(folder, git, monkeypatch, capsys):  # noqa: 
     command = ["--no-sandbox", "review", "ollama:any", "--repo", str(folder), "--format", "github"]
     assert cli.main(command) == 1
     assert seen[0] == "" and seen[1].startswith("::warning file=a.py,line=1,")
+
+
+def test_json_cannot_give_commands_to_github():
+    report = output.Report(findings=[finding(problem="##[error]Stop ###[x]")])
+    text = output.as_json(report)
+    assert "##[" not in text
+    assert json.loads(text)["findings"][0]["problem"] == "##[error]Stop ###[x]"

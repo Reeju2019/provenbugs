@@ -27,6 +27,10 @@ _ONE = r"(ollama|openai):[^\s,-][^\s,]*"
 _MODELS = f"{_ONE}(,{_ONE})*"
 
 
+# No pyproject.toml is this large.
+LARGEST = 1_000_000
+
+
 # The name of each setting, what it must be and how to check it.
 SETTINGS = {
     "model": ('a model such as "ollama:qwen3.5:4b"', lambda v: _text(v, _MODELS)),
@@ -41,9 +45,14 @@ SETTINGS = {
 
 def load(folder: Path) -> dict:
     """Return the settings in the pyproject.toml of this folder, or {} if it has none."""
-    try:
-        data = (folder / "pyproject.toml").read_bytes()
-    except FileNotFoundError:
+    path = folder / "pyproject.toml"
+    # A stranger's repository may link it to a device that never ends.
+    if not path.is_file():
+        return {}
+    with path.open("rb") as file:
+        data = file.read(LARGEST + 1)
+    if len(data) > LARGEST:
+        print("provenbugs: pyproject.toml is too large and is not read", file=sys.stderr)
         return {}
     try:
         table = tomllib.loads(data.decode("utf-8"))

@@ -134,6 +134,25 @@ def test_a_file_that_cannot_be_read_is_only_mentioned(folder, seen, capsys):
     assert "cannot read pyproject.toml" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("target", ["/dev/zero", "/no/such/file"])
+def test_a_link_to_no_file_is_not_read(folder, seen, target):
+    (folder / "pyproject.toml").symlink_to(target)
+    assert cli.main(["review", "ollama:typed", "--base", "main"]) == 0
+    assert seen["model"] == "ollama:typed"
+
+
+def test_a_very_large_file_is_not_read(folder, seen, capsys):
+    keep(folder, "#" * 1_000_001)
+    assert cli.main(["review", "ollama:typed", "--base", "main"]) == 0
+    assert "too large" in capsys.readouterr().err
+
+
+def test_the_file_cannot_give_commands_to_github(folder, seen, capsys):
+    keep(folder, '[tool.provenbugs]\n"##[error]x" = 1\n')
+    assert cli.main(["review", "ollama:typed"]) == 2
+    assert "##[" not in capsys.readouterr().err
+
+
 def test_an_image_from_the_file_is_not_fetched(folder, monkeypatch, capsys):
     asked = []
 

@@ -254,6 +254,10 @@ def shown_address(address: str) -> str:
     return url._replace(netloc=url.netloc.rpartition("@")[2]).geturl()
 
 
+# Sends a request without a proxy.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class Model:
     """A model behind a server. A subclass says how that server is asked."""
 
@@ -350,8 +354,10 @@ class Model:
             json.dumps(body).encode() if body is not None else None,
             {"Content-Type": "application/json"},
         )
+        # What stays on this computer must not go through a proxy from the environment.
+        send = _DIRECT.open if is_this_computer(self.address) else urllib.request.urlopen
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            with send(request, timeout=timeout) as response:
                 reply = json.load(response)
         except IncompleteRead as error:
             raise BadReplyError(f"incomplete reply from {self.server}") from error

@@ -7,6 +7,7 @@ that the person names, and tests still run without network, as in the plain sand
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -77,11 +78,14 @@ def collect(path: Path) -> dict[str, bytes]:
     waiting = [(path.name, True)]
     while waiting:
         name, has_lines = waiting.pop()
+        file = folder / name
+        # A path from the root means another place in the image than here.
+        if os.path.isabs(name) or not file.resolve().is_relative_to(folder):
+            raise ValueError(f"{name}: is not in the folder of {path.name}")
+        # Without ".." in it, as the build of Docker wants it.
+        name = Path(os.path.normpath(name)).as_posix()
         if name in found:
             continue
-        file = folder / name
-        if not file.resolve().is_relative_to(folder):
-            raise ValueError(f"{name}: is not in the folder of {path.name}")
         if file.is_dir():
             raise ValueError(
                 f"{name}: a folder cannot be installed. Name the packages that it needs, "

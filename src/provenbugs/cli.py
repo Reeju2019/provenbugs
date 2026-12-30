@@ -48,6 +48,14 @@ def one_line(text: str) -> str:
     return "".join("\N{REPLACEMENT CHARACTER}" if category(c) == "Cc" else c for c in text)
 
 
+def _no_commands(text: str) -> str:
+    """Return the text in one line that the log of GitHub Actions takes for no command.
+
+    It does so for "##[" anywhere in a line.
+    """
+    return one_line(text).replace("##[", "## [")
+
+
 def review(
     folder: Path,
     base: str,
@@ -74,7 +82,7 @@ def review(
     saved = []
     needs_packages = False
     if not changes and not left_out:
-        say(f"No Python file has changed since {base}.")
+        say(f"No Python file has changed since {one_line(base)}.")
     else:
         options = (show_all, save_tests, report, saved, say, note)
         needs_packages = _look(changes, models, box, *options)
@@ -162,9 +170,8 @@ def _look(changes, models, box, show_all, save_tests, report, saved, say, note) 
                 count = f"{number + 1} of {len(changes)}"
                 if several:
                     count += f" with {one_line(name)}"
-                # GitHub Actions takes "##[" in any line of a log for a command.
                 part = ", which is long: the model sees only parts of it" if change.shown else ""
-                progress = f"Reviewing {count}: {file.replace('##[', '## [')}{part} ..."
+                progress = f"Reviewing {count}: {_no_commands(file)}{part} ..."
                 print(progress, file=sys.stderr, flush=True)
                 answer, reason = _answer(reviewer, change, box)
                 if answer is None:
@@ -508,11 +515,12 @@ def main(arguments: list[str] | None = None) -> int:
         return 130
     except requirements.RequirementsError as error:
         # What pip said, line by line.
-        print(*map(one_line, error.log), sep="\n", file=sys.stderr)
+        # The mark in front, so that no line can start a command of GitHub Actions either.
+        print(*(f"| {_no_commands(line)}" for line in error.log), sep="\n", file=sys.stderr)
         print(f"provenbugs: {error}", file=sys.stderr)
         return 2
     except (OSError, ValueError, SandboxError) as error:
-        print(f"provenbugs: {one_line(str(error))}", file=sys.stderr)
+        print(f"provenbugs: {_no_commands(str(error))}", file=sys.stderr)
         return 2
 
 
@@ -543,7 +551,7 @@ def _use_settings(options) -> None:
             used[name] = found[name]
     if used:
         said = ", ".join(f"{name} = {value}" for name, value in used.items())
-        print(f"provenbugs: from pyproject.toml: {one_line(said)}", file=sys.stderr)
+        print(f"provenbugs: from pyproject.toml: {_no_commands(said)}", file=sys.stderr)
     if options.image is None:
         options.image = IMAGE
     if options.timeout is None:

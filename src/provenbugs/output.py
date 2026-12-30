@@ -55,8 +55,9 @@ class Report:
 
 
 def as_json(report: Report) -> str:
-    # Only ASCII, so that no character in it can do anything to a terminal.
-    return json.dumps(asdict(report), indent=2) + "\n"
+    # Only ASCII, so that no character in it can do anything to a terminal. And "##[" is a
+    # command in the log of GitHub Actions, so one "#" is written as its number: it reads the same.
+    return json.dumps(asdict(report), indent=2).replace("##[", "#\\u0023[") + "\n"
 
 
 def proves(finding: dict) -> bool:

@@ -44,7 +44,6 @@ def test_the_local_files_that_it_names_go_along(tmp_path):
     wheel(tmp_path / "wheels" / "a-1.0-py3-none-any.whl", "a", "")
     (tmp_path / "secret.txt").write_text("not named")
     assert sorted(requirements.collect(tmp_path / "requirements.txt")) == [
-        "deps/../pins.txt",
         "deps/more.txt",
         "pins.txt",
         "requirements.txt",
@@ -119,17 +118,17 @@ def test_the_image_is_built_once_for_each_version(tmp_path, docker, capsys):
 def test_what_pip_said_is_shown(tmp_path, docker, git, capsys):  # noqa: F811
     _, status = docker
     status["build"] = 1
-    status["output"] = b"".join(f"line {n}\x1b[2J\n".encode() for n in range(50))
+    status["output"] = b"".join(f"line {n}\x1b[2J\n".encode() for n in range(49)) + b"##[error]x\n"
     git("commit", "-qm", "Start", "--allow-empty")
     write(tmp_path, {"requirements.txt": "no-such-package\n"})
     command = ["review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
     command += ["--requirements", str(tmp_path / "requirements.txt"), "--allow-cloud"]
     assert cli.main(command) == 2
     said = capsys.readouterr().err
-    assert "line 29\N{REPLACEMENT CHARACTER}" not in said
-    assert "line 30\N{REPLACEMENT CHARACTER}[2J\nline 31" in said
+    assert "line 29\N{REPLACEMENT CHARACTER}" not in said and "line 49" not in said
+    assert "| line 30\N{REPLACEMENT CHARACTER}[2J\n| line 31" in said
     assert "Docker could not install the requirements." in said
-    assert "\x1b" not in said
+    assert "\x1b" not in said and "##[" not in said
 
 
 @pytest.mark.parametrize("other", ["--image=x", "--no-sandbox"])

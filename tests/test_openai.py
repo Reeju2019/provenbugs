@@ -184,3 +184,13 @@ def test_the_tests_of_a_model_run_in_the_sandbox(monkeypatch, tmp_path):
     command = ["--tasks", "tasks", "run", "openai:x"]
     assert cli.main([*command, "--output", str(tmp_path / "out.jsonl")]) == 0
     assert used == ["docker"]
+
+
+def test_a_proxy_is_not_used_for_this_computer(server, monkeypatch):
+    address, asked, _ = server
+    for name in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1")
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    assert ask(address).findings == [FINDING]
+    assert len(asked) == 1
