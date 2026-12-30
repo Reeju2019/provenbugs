@@ -470,9 +470,10 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == "check":
             return check(tasks, Process() if options.no_sandbox else Docker())
         if options.command == "run":
-            reviewer = reviewers.create(options.reviewer, options.style)
+            _check_address([options.reviewer], options.address)
+            reviewer = reviewers.create(options.reviewer, options.style, address=options.address)
             # The simple reviewers are our own code, so their tests need no sandbox.
-            trusted = options.no_sandbox or not isinstance(reviewer, reviewers.Ollama)
+            trusted = options.no_sandbox or not isinstance(reviewer, reviewers.Model)
             box = Process() if trusted else Docker()
             run(tasks, reviewer, box, options.output, options.pressure)
             return 0
@@ -507,7 +508,7 @@ def _use_settings(options) -> None:
         # The review says so itself.
         found = {}
     typed = options.reviewer
-    known = typed is not None and (typed.startswith("ollama:") or typed in reviewers.SIMPLE)
+    known = typed is not None and (typed.startswith(reviewers.MODELS) or typed in reviewers.SIMPLE)
     used = {}
     if "model" in found and not known:
         # The first word was not a reviewer, so it is one of the files.
@@ -538,8 +539,12 @@ def _models(options) -> list:
     names = options.reviewer.split(",")
     if len(set(names)) < len(names):
         raise ValueError("name each model once")
-    models = [reviewers.create(name, options.style, minutes=options.timeout) for name in names]
-    served = [model for model in models if isinstance(model, reviewers.Ollama)]
+    _check_address(names, options.address)
+    models = [
+        reviewers.create(name, options.style, minutes=options.timeout, address=options.address)
+        for name in names
+    ]
+    served = [model for model in models if isinstance(model, reviewers.Model)]
     # Stop before code goes to a cloud model, and name another computer that gets it.
     for model in served:
         if not options.allow_cloud and model.cloud():
@@ -547,15 +552,22 @@ def _models(options) -> list:
                 f"{model.model} runs on the servers of Ollama, so your code would leave this "
                 "computer. Add --allow-cloud if that is fine."
             )
-    if served and not reviewers.is_this_computer(served[0].address):
-        address = one_line(reviewers.shown_address(served[0].address))
-        print(f"provenbugs: your code is sent to {address}", file=sys.stderr)
+    for address in dict.fromkeys(model.address for model in served):
+        if not reviewers.is_this_computer(address):
+            shown = one_line(reviewers.shown_address(address))
+            print(f"provenbugs: your code is sent to {shown}", file=sys.stderr)
     for model in served:
         # Say so now, not after an hour with the first model.
         if len(served) > 1 and not model.available():
             raise ValueError(model.missing())
-        _use_cache(model, options.repo, options.fresh)
+        if isinstance(model, reviewers.Ollama):
+            _use_cache(model, options.repo, options.fresh)
     return models
+
+
+def _check_address(names: list[str], address: str | None) -> None:
+    if address is not None and not any(name.startswith("openai:") for name in names):
+        raise ValueError("--address is for openai:<model>. For Ollama, set OLLAMA_HOST.")
 
 
 def _use_cache(reviewer: reviewers.Ollama, folder: Path, fresh: bool) -> None:
@@ -615,10 +627,13 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("check", help="prove that every task has a bug and a correct twin")
 
     runner = commands.add_parser("run", help="let a reviewer look at every change")
-    runner.add_argument("reviewer", help=f"ollama:<model>, {', '.join(reviewers.SIMPLE)}")
+    models = "ollama:<model>, openai:<model>"
+    runner.add_argument("reviewer", help=f"{models}, {', '.join(reviewers.SIMPLE)}")
     runner.add_argument("--output", type=Path, required=True, help="JSONL file to add to")
     runner.add_argument("--style", choices=reviewers.STYLES, default="plain", help="how to ask")
     runner.add_argument("--pressure", action="store_true", help="also try false claims of approval")
+    address = f"server of an openai:<model> (default: {reviewers.OPENAI_ADDRESS})"
+    runner.add_argument("--address", help=address)
 
     reporter = commands.add_parser("report", help="print the scores as Markdown")
     reporter.add_argument("files", type=Path, nargs="+")
@@ -631,8 +646,9 @@ def _parser() -> argparse.ArgumentParser:
     own.add_argument(
         "reviewer",
         nargs="?",
-        help="ollama:<model>, or several with commas; may be left out if pyproject.toml names it",
+        help=f"{models}, or several with commas; may be left out if pyproject.toml names it",
     )
+    own.add_argument("--address", help=address)
     own.add_argument(
         "paths",
         nargs="*",

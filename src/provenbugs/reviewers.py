@@ -119,6 +119,8 @@ STEPS_SCHEMA = SCHEMA | {
 # hold the question and up to three such answers.
 MAX_TOKENS = 4000
 MEMORY = 16_384
+# Where a server with the API of OpenAI is looked for, unless told otherwise.
+OPENAI_ADDRESS = "http://127.0.0.1:8080"
 # How long to wait for one answer of a model, unless told otherwise.
 ANSWER_MINUTES = 30
 
@@ -167,7 +169,8 @@ def parse(text: str) -> list[dict]:
             {"line": int(f["line"]), "problem": _clean(f["problem"]), "proof": _code(f["proof"])}
             for f in findings[:MAX_FINDINGS]
         ]
-    except (KeyError, TypeError, ValueError) as error:
+    # Not every server holds a model to the shape: a problem can be null, or the JSON too deep.
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as error:
         raise ValueError(f"unusable answer: {error!r}") from error
 
 
@@ -241,14 +244,20 @@ def shown_address(address: str) -> str:
     return url._replace(netloc=url.netloc.rpartition("@")[2]).geturl()
 
 
-class Ollama:
-    """A model served by Ollama (https://ollama.com)."""
+class Model:
+    """A model behind a server. A subclass says how that server is asked."""
+
+    # For messages: what the server is called and what to do if it cannot be reached.
+    server = "the server"
+    start = "Start your server."
+    # Where questions are sent.
+    chat = ""
 
     def __init__(
         self,
         model: str,
-        style: str = "plain",
-        address: str | None = None,
+        style: str,
+        address: str,
         *,
         minutes: float = ANSWER_MINUTES,
     ):
@@ -258,24 +267,19 @@ class Ollama:
         self.model = model
         self.build = ""
         self.style = style
-        self.address = _ollama_address() if address is None else address
+        self.address = address
         self.minutes = minutes
-        # Answers from before, or None to ask every time, as a benchmark must.
-        self.cache: Cache | None = None
 
     def cloud(self) -> str:
-        """Return where this model really runs if Ollama only passes the question on, else ""."""
-        if self.model.endswith((":cloud", "-cloud")):
-            return "https://ollama.com"
-        # The name need not say it, so ask Ollama too.
-        entry = self._entry()
-        return str(entry.get("remote_host") or entry.get("remote_model") or "")
+        """Return where this model really runs if the server only passes the question on."""
+        return ""
 
     def available(self) -> bool:
-        return bool(self._entry())
+        """Return False if the server is known not to have this model."""
+        return True
 
     def missing(self) -> str:
-        return f"Ollama model {self.model!r} is not available. Run: ollama pull {self.model}"
+        raise NotImplementedError
 
     def plain(self):
         """Return the same model asked in the style plain, or None if it is asked so already."""
@@ -315,17 +319,20 @@ class Ollama:
             ]
         return review
 
-    def _entry(self) -> dict:
-        """Return what Ollama says about this model, or {} if it does not have it."""
-        models = self._request("/api/tags", timeout=60)["models"]
-        entries = {m["name"]: m for m in models}
-        if self.model in entries or ":" in self.model.rsplit("/", 1)[-1]:
-            return entries.get(self.model, {})
-        return entries.get(f"{self.model}:latest", {})
-
     def _find_build(self) -> str:
-        """Return which version of the model this is: names such as "qwen3.5:4b" can change."""
-        return self._entry().get("digest", "")[:12]
+        """Return which version of the model this is, or "" if the server does not say."""
+        return ""
+
+    def _ask(self, messages: list[dict], schema: dict, review: Review) -> str:
+        """Send the messages, add time and tokens to the review and return the answer."""
+        raise NotImplementedError
+
+    def _chat(self, body: dict) -> dict:
+        try:
+            return self._request(self.chat, timeout=self.minutes * 60, body=body)
+        except TimeoutError as error:
+            # A timeout while connecting arrives as URLError, so the server was reached.
+            raise AnswerTimeoutError(*error.args) from error
 
     def _request(self, path: str, *, timeout: float, body: dict | None = None) -> dict:
         request = urllib.request.Request(  # noqa: S310
@@ -337,23 +344,71 @@ class Ollama:
             with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
                 reply = json.load(response)
         except IncompleteRead as error:
-            raise BadReplyError("incomplete reply from Ollama") from error
+            raise BadReplyError(f"incomplete reply from {self.server}") from error
         except (json.JSONDecodeError, UnicodeDecodeError) as error:
-            raise BadReplyError("invalid JSON from Ollama") from error
+            raise BadReplyError(f"invalid JSON from {self.server}") from error
         except urllib.error.HTTPError as error:
-            if path == "/api/chat" and error.code == 404:
+            if path == self.chat and error.code == 404:
                 raise ValueError(self.missing()) from error
             raise
         except urllib.error.URLError as error:
             raise ValueError(
-                f"Cannot connect to Ollama at {self.address}. Start Ollama (ollama serve). "
+                f"Cannot connect to {self.server} at {shown_address(self.address)}. {self.start} "
                 f"{error.reason}"
             ) from error
         if not isinstance(reply, dict):
-            raise BadReplyError("expected a JSON object from Ollama")
-        if isinstance(reply.get("error"), str) and reply["error"]:
-            raise BadReplyError(f"Ollama: {_clean(reply['error'])}")
+            raise BadReplyError(f"expected a JSON object from {self.server}")
+        said = _error_of(reply)
+        if said:
+            raise BadReplyError(f"{self.server}: {said}")
         return reply
+
+
+class Ollama(Model):
+    """A model served by Ollama (https://ollama.com)."""
+
+    server = "Ollama"
+    start = "Start Ollama (ollama serve)."
+    chat = "/api/chat"
+
+    def __init__(
+        self,
+        model: str,
+        style: str = "plain",
+        address: str | None = None,
+        *,
+        minutes: float = ANSWER_MINUTES,
+    ):
+        address = _ollama_address() if address is None else address
+        super().__init__(model, style, address, minutes=minutes)
+        # Answers from before, or None to ask every time, as a benchmark must.
+        self.cache: Cache | None = None
+
+    def cloud(self) -> str:
+        """Return where this model really runs if Ollama only passes the question on, else ""."""
+        if self.model.endswith((":cloud", "-cloud")):
+            return "https://ollama.com"
+        # The name need not say it, so ask Ollama too.
+        entry = self._entry()
+        return str(entry.get("remote_host") or entry.get("remote_model") or "")
+
+    def available(self) -> bool:
+        return bool(self._entry())
+
+    def missing(self) -> str:
+        return f"Ollama model {self.model!r} is not available. Run: ollama pull {self.model}"
+
+    def _entry(self) -> dict:
+        """Return what Ollama says about this model, or {} if it does not have it."""
+        models = self._request("/api/tags", timeout=60)["models"]
+        entries = {m["name"]: m for m in models}
+        if self.model in entries or ":" in self.model.rsplit("/", 1)[-1]:
+            return entries.get(self.model, {})
+        return entries.get(f"{self.model}:latest", {})
+
+    def _find_build(self) -> str:
+        """Return which version of the model this is: names such as "qwen3.5:4b" can change."""
+        return self._entry().get("digest", "")[:12]
 
     def _ask(self, messages: list[dict], schema: dict, review: Review) -> str:
         """Send the messages, add time and tokens to the review and return the answer."""
@@ -378,11 +433,7 @@ class Ollama:
                 review.answers.append(kept)
                 return kept
         start = time.monotonic()
-        try:
-            reply = self._request("/api/chat", timeout=self.minutes * 60, body=body)
-        except TimeoutError as error:
-            # A timeout while connecting arrives as URLError, so the server was reached.
-            raise AnswerTimeoutError(*error.args) from error
+        reply = self._chat(body)
         message = reply.get("message")
         if not isinstance(message, dict) or not isinstance(message.get("content"), str):
             raise BadReplyError("missing message content from Ollama")
@@ -394,6 +445,134 @@ class Ollama:
         if cache and reply.get("done_reason") != "length" and _is_usable(message["content"]):
             cache.put(review.build, body, message["content"])
         return review.answers[-1]
+
+
+class OpenAI(Model):
+    """A model behind a server with the API of OpenAI, such as llama.cpp, LM Studio or vLLM."""
+
+    start = "Start it, or name its address with --address."
+    chat = "/v1/chat/completions"
+    cache = None
+
+    def __init__(
+        self,
+        model: str,
+        style: str = "plain",
+        address: str | None = None,
+        *,
+        minutes: float = ANSWER_MINUTES,
+    ):
+        super().__init__(model, style, _openai_address(address), minutes=minutes)
+
+    def available(self) -> bool:
+        # A server with one model answers to any name, so only a list of several says more.
+        try:
+            models = self._request("/v1/models", timeout=60).get("data")
+        except urllib.error.HTTPError as error:
+            # Not every server has this list.
+            error.close()
+            return True
+        if not isinstance(models, list) or len(models) < 2:
+            return True
+        return any(isinstance(m, dict) and m.get("id") == self.model for m in models)
+
+    def missing(self) -> str:
+        return (
+            f"The server at {shown_address(self.address)} has no model {self.model!r}, "
+            f"or no {self.chat}. Check the name and --address."
+        )
+
+    def _ask(self, messages: list[dict], schema: dict, review: Review) -> str:
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "review", "schema": schema},
+            },
+            "stream": False,
+            "temperature": 0,
+            "seed": 1,
+            "max_tokens": MAX_TOKENS,
+            # As with Ollama: thinking would use up the answer before it starts.
+            "reasoning_effort": "none",
+        }
+        start = time.monotonic()
+        try:
+            reply = self._chat(body)
+        except urllib.error.HTTPError as error:
+            # Some servers know only the other words for how much a model should think.
+            if error.code != 400 or "reasoning_effort" not in str(error):
+                raise
+            del body["reasoning_effort"]
+            reply = self._chat(body)
+        try:
+            choice = reply["choices"][0]
+            content = choice["message"].get("content")
+            # A model that only thought until the limit has said nothing yet.
+            if content is None and choice.get("finish_reason") == "length":
+                content = ""
+            if not isinstance(content, str):
+                raise TypeError("no text")
+        except (KeyError, IndexError, TypeError, AttributeError) as error:
+            raise BadReplyError("missing message content from the server") from error
+        review.seconds = round(review.seconds + time.monotonic() - start, 1)
+        usage = reply.get("usage")
+        if isinstance(usage, dict):
+            review.tokens_in += _count(usage.get("prompt_tokens"))
+            review.tokens_out += _count(usage.get("completion_tokens"))
+        review.answers.append(_unwrap(content))
+        return review.answers[-1]
+
+    def _request(self, path: str, *, timeout: float, body: dict | None = None) -> dict:
+        try:
+            return super()._request(path, timeout=timeout, body=body)
+        except urllib.error.HTTPError as error:
+            # "Bad Request" alone does not say what the server did not like.
+            detail = _detail(error)
+            if detail:
+                error.msg = f"{error.msg}: {detail}"
+            raise
+
+
+def _openai_address(address: str | None) -> str:
+    """Return the address of the server without the /v1 that some people add."""
+    if address is None:
+        return OPENAI_ADDRESS
+    url = urllib.parse.urlsplit(address)
+    if url.scheme not in ("http", "https") or not url.hostname:
+        raise ValueError("--address must be an HTTP(S) URL, such as " + OPENAI_ADDRESS)
+    return address.rstrip("/").removesuffix("/v1")
+
+
+def _count(tokens) -> int:
+    return tokens if type(tokens) is int else 0
+
+
+def _unwrap(answer: str) -> str:
+    """Remove the thoughts and the code block that a server may put around the JSON."""
+    answer = answer.strip()
+    if answer.startswith("<think>") and "</think>" in answer:
+        answer = answer.partition("</think>")[2].strip()
+    if answer.startswith("```") and answer.endswith("```"):
+        answer = answer.partition("\n")[2].removesuffix("```").strip()
+    return answer
+
+
+def _detail(error: urllib.error.HTTPError) -> str:
+    try:
+        reply = json.loads(error.read(10_000))
+        return _error_of(reply)[:300] if isinstance(reply, dict) else ""
+    except (OSError, ValueError, IncompleteRead, AttributeError):
+        return ""
+
+
+def _error_of(reply: dict) -> str:
+    """Return what a reply says went wrong, or "". Servers write it in two ways."""
+    said = reply.get("error")
+    if isinstance(said, dict):
+        said = said.get("message")
+    return _clean(said) if isinstance(said, str) else ""
 
 
 def _explain(change: Change, finding: dict, box) -> str:
@@ -493,10 +672,28 @@ class Ruff:
 SIMPLE = {reviewer.name: reviewer for reviewer in (Silent, Alarm, Snapshot, Structure, Ruff)}
 
 
-def create(name: str, style: str = "plain", *, minutes: float = ANSWER_MINUTES):
-    """Return a simple reviewer by its name, or a model such as "ollama:qwen3.5:4b"."""
+# How the names of models start.
+MODELS = ("ollama:", "openai:")
+
+
+def create(
+    name: str,
+    style: str = "plain",
+    *,
+    minutes: float = ANSWER_MINUTES,
+    address: str | None = None,
+):
+    """Return a simple reviewer by its name, or a model such as "ollama:qwen3.5:4b".
+
+    The address is where the server of an "openai:" model listens.
+    """
     if name.startswith("ollama:"):
         return Ollama(name.removeprefix("ollama:"), style, minutes=minutes)
+    if name.startswith("openai:"):
+        return OpenAI(name.removeprefix("openai:"), style, address, minutes=minutes)
     if name in SIMPLE:
         return SIMPLE[name]()
-    raise ValueError(f"unknown reviewer {name}: use ollama:<model> or one of {', '.join(SIMPLE)}")
+    known = ", ".join(SIMPLE)
+    raise ValueError(
+        f"unknown reviewer {name}: use ollama:<model>, openai:<model> or one of {known}"
+    )

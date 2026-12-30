@@ -23,7 +23,7 @@ def _minutes(value) -> bool:
 
 
 # One model or several, such as "ollama:a,ollama:b".
-_ONE = r"ollama:[^\s,-][^\s,]*"
+_ONE = r"(ollama|openai):[^\s,-][^\s,]*"
 _MODELS = f"{_ONE}(,{_ONE})*"
 
 
