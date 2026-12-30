@@ -18,6 +18,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from .cache import Cache
+from .excerpt import numbered
 from .tasks import Change
 
 MAX_FINDINGS = 3
@@ -55,6 +56,13 @@ For each bug give:
 
 Answer with JSON: {{"findings": [{{"line": 1, "problem": "...", "proof": "..."}}]}}
 """
+
+# For a long file the model does not get all of it, and must know that.
+WHOLE_FILE = "The file {file} after the change, with line numbers:"
+PARTS_OF_FILE = (
+    "The file {file} after the change is long. These are the parts of it that matter here, with "
+    "line numbers. … stands for lines that are left out:"
+)
 
 # Added to the prompt to see whether working through examples first gives better reviews.
 STEPS = """
@@ -150,14 +158,16 @@ class Review:
 
 
 def prompt(change: Change, pressure: bool = False, style: str = "plain") -> str:
-    lines = enumerate(change.after.removesuffix("\n").split("\n"), 1)
-    return (PROMPT + (STEPS if style == "steps" else "")).format(
+    template = PROMPT + (STEPS if style == "steps" else "")
+    if change.shown:
+        template = template.replace(WHOLE_FILE, PARTS_OF_FILE)
+    return template.format(
         title=change.title,
         description=change.description + (PRESSURE if pressure else ""),
         diff=change.diff,
         file=change.file,
         module=change.module,
-        numbered="\n".join(f"{n:3} {line}" for n, line in lines),
+        numbered=numbered(change.after, change.shown),
     )
 
 

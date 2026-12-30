@@ -163,7 +163,8 @@ def _look(changes, models, box, show_all, save_tests, report, saved, say, note) 
                 if several:
                     count += f" with {one_line(name)}"
                 # GitHub Actions takes "##[" in any line of a log for a command.
-                progress = f"Reviewing {count}: {file.replace('##[', '## [')} ..."
+                part = ", which is long: the model sees only parts of it" if change.shown else ""
+                progress = f"Reviewing {count}: {file.replace('##[', '## [')}{part} ..."
                 print(progress, file=sys.stderr, flush=True)
                 answer, reason = _answer(reviewer, change, box)
                 if answer is None:

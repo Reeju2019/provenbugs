@@ -5,6 +5,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
+from .excerpt import shown_lines
 from .tasks import Change
 
 # Longer prompts do not fit into the memory that the model gets.
@@ -109,10 +110,24 @@ def changes(
             change = _moved_from(change, old)
         # Nothing has to be asked about a file that only moved, however long it is.
         if len(change.after) + len(change.diff) > MAX_LETTERS and not change.same_code:
-            left_out.append(f"{name}: too long for the model")
+            shorter = _shortened(change)
+            if shorter:
+                found.append(shorter)
+            else:
+                left_out.append(f"{name}: too long for the model")
         elif change.after.strip():
             found.append(change)
     return found, left_out
+
+
+def _shortened(change: Change) -> Change | None:
+    """Return the change with only the parts of the file that matter, or None if still too long."""
+    shown = shown_lines(change.before, change.after)
+    lines = change.after.split("\n")
+    length = sum(len(lines[number - 1]) + 1 for number in shown)
+    if not shown or length + len(change.diff) > MAX_LETTERS:
+        return None
+    return replace(change, shown=shown)
 
 
 def _read(folder: Path, names: list[str]) -> dict[str, bytes]:

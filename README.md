@@ -180,6 +180,8 @@ In a log of GitHub Actions, `review` turns off workflow commands around its text
 
 Most files took between one and a half and five minutes on GitHub's computers, which have no graphics card. In 2 of those 12 reviews the model went round in circles for about 17 minutes and never finished its answer. `review` then asks once more with `--style plain`, which in the benchmark usually answered. If that answer does not finish either, the file is listed as not reviewed.
 
+A file that is too long to send whole, more than about 12,000 characters, is sent in part: its imports and constants, every function that your change touches, and only the first line of the rest. The tests still run against the whole file. If even that is too long, the file is listed as not reviewed. The model cannot see what was left out, so it can expect the wrong thing from a function that it did not read.
+
 `review` waits up to 30 minutes for each answer of the model. A file whose answer takes longer is listed as not reviewed, and the review goes on. Change the limit with `--timeout MINUTES`.
 
 `review` keeps each answer for 30 days, so a second run asks only about what changed. The tests of an old answer run again, because another file may have changed. The answers are kept in the folder of git, `.git/provenbugs`, never in a commit and without your code in the question. `--fresh` asks the model again.

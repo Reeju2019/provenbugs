@@ -30,6 +30,8 @@ class Change:
     missing: tuple[str, ...] = ()
     # The file as it was, under its old name, if the change moved it.
     moved_from: "Change | None" = None
+    # For a file that is too long: the lines that the model sees. Empty means all.
+    shown: tuple[int, ...] = ()
 
     @property
     def same_code(self) -> bool:
