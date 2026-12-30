@@ -1,7 +1,9 @@
 """Measure how well AI models review code, or let one review your own changes."""
 
 import argparse
+import os
 import re
+import secrets
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -11,20 +13,13 @@ from threading import TIMEOUT_MAX
 from unicodedata import category
 from urllib.error import HTTPError
 
-from . import repo, reviewers
+from . import output, repo, reviewers
+from .output import SAID, Report
 from .report import report
 from .runs import current, read, run
 from .sandbox import IMAGE, Docker, Process, Result, SandboxError
 from .site import site
 from .tasks import Change, Task, load
-
-SAID = {
-    "assert": "fails",
-    "crash": "makes the code raise an error",
-    "timeout": "never ends",
-    "pass": "passes, so it shows nothing",
-    "invalid": "is broken",
-}
 
 
 def check(tasks: list[Task], box) -> int:
@@ -60,22 +55,58 @@ def review(
     show_all: bool,
     save_tests: Path | None = None,
     paths: list[Path] | None = None,
+    form: str = "text",
+    sarif: Path | None = None,
 ) -> int:
     """Review the changes in a repository.
 
     Return 0 if there is nothing to say, 1 if there are findings, and 2 if a file was not reviewed.
+    With the form "text", each finding is printed as soon as it is known.
     """
     changes, left_out = repo.changes(folder, base, paths)
-    if not changes and not left_out:
-        print(f"No Python file has changed since {base}.")
-        return 0
-    shown = hidden = sandboxed = reviewed = 0
+    report = Report()
+    for reason in left_out:
+        report.leave_out(*reason.rpartition(": ")[::2])
+    say = print if form == "text" else _say_nothing
     saved = []
+    needs_packages = False
+    if not changes and not left_out:
+        say(f"No Python file has changed since {base}.")
+    else:
+        needs_packages = _look(changes, reviewer, box, show_all, save_tests, report, saved, say)
+        _say_summary(report, needs_packages, say)
+    for path in saved:
+        say(f"Saved test: {one_line(str(path))}")
+    if sarif is not None:
+        sarif.parent.mkdir(parents=True, exist_ok=True)
+        sarif.write_text(output.sarif(report, version("provenbugs")), encoding="utf-8")
+    if form == "json":
+        print(output.as_json(report), end="")
+    elif form == "github":
+        print(*output.annotations(report, one_line), sep="\n")
+    return report.status
+
+
+def _say_nothing(*_, **__) -> None:
+    pass
+
+
+def _look(changes, reviewer, box, show_all, save_tests, report, saved, say) -> bool:
+    """Review each change into the report. Return True if a package is missing in the sandbox."""
+
+    def add(change: Change, finding: dict, outcome: str, detail: str, **more) -> None:
+        if save_tests is not None:
+            saved.append(_save_test(save_tests, change, finding))
+        report.findings.append(
+            {"file": change.file, **finding, "outcome": outcome, "detail": detail}
+            | {"failed_before": False, "sandbox_limit": "", "sandbox_hint": ""}
+            | more
+        )
+
     # An answer takes minutes, and there is nothing to find where the code stays the same.
     # A move can break an import, so a moved file is looked at first.
-    unchanged = [change.file for change in changes if change.same_code and not change.moved_from]
-    changes = [change for change in changes if change.file not in unchanged]
-    only_moved = []
+    report.unchanged = [c.file for c in changes if c.same_code and not c.moved_from]
+    changes = [change for change in changes if change.file not in report.unchanged]
     needs_packages = False
     try:
         for number, change in enumerate(changes):  # noqa: B007
@@ -86,22 +117,19 @@ def review(
                 needs_packages |= _from_outside(change, loads)
                 finding = _breaks_import(change, loads, box)
                 if finding is None:
-                    left_out.append(
-                        f"{change.file}: cannot be imported in the sandbox ({loads.detail})"
-                    )
+                    reason = f"cannot be imported in the sandbox ({loads.detail})"
+                    report.leave_out(change.file, reason)
                     continue
-                if save_tests is not None:
-                    saved.append(_save_test(save_tests, change, finding))
-                shown += 1
+                add(change, finding, "import", loads.detail)
                 where = file if finding["line"] is None else f"{file}:{finding['line']}"
-                print(f"{where}: {one_line(finding['problem'])}")
+                say(f"{where}: {one_line(finding['problem'])}")
                 if change.file in change.before_files:
-                    print("  No model was asked: the file could be imported before the change.")
+                    say("  No model was asked: the file could be imported before the change.")
                 else:
-                    print("  No model was asked: Python cannot read the new file.")
+                    say("  No model was asked: Python cannot read the new file.")
                 continue
             if change.same_code:
-                only_moved.append(change.file)
+                report.only_moved.append(change.file)
                 continue
             count = f"{number + 1} of {len(changes)}"
             print(f"Reviewing {count}: {file} ...", file=sys.stderr, flush=True)
@@ -111,66 +139,79 @@ def review(
                 reason = "the model did not finish its answer, try --style plain"
                 second = reviewer.plain() if hasattr(reviewer, "plain") else None
                 if second:
-                    note = (
-                        "The model did not finish its answer. Asking again with --style plain ..."
+                    note = "The model did not finish its answer."
+                    print(
+                        f"{note} Asking again with --style plain ...", file=sys.stderr, flush=True
                     )
-                    print(note, file=sys.stderr, flush=True)
                     answer, reason = _ask(second, change, box)
                     if answer and answer.error:
                         reason = "the model did not finish its answer, also not with --style plain"
             if answer is None or answer.error:
-                left_out.append(f"{change.file}: {reason}")
+                report.leave_out(change.file, reason)
                 continue
-            reviewed += 1
+            report.reviewed += 1
             for finding in _once(change, answer.findings):
                 result = box.run(change, finding["proof"])
                 if not result.failed and not show_all:
-                    hidden += 1
+                    report.hidden += 1
                     continue
                 if result.failed and result.limit and not show_all:
-                    sandboxed += 1
+                    report.hidden_for_sandbox += 1
                     continue
-                if save_tests is not None:
-                    saved.append(_save_test(save_tests, change, finding))
-                shown += 1
                 where = file if finding["line"] is None else f"{file}:{finding['line']}"
                 # The model wrote this, and can copy terminal commands from the code it reviews.
-                print(f"{where}: {one_line(finding['problem'])}")
+                say(f"{where}: {one_line(finding['problem'])}")
+                old = hint = ""
                 if result.failed and result.limit:
-                    print(f"  This does not count: {one_line(result.limit)}.")
+                    say(f"  This does not count: {one_line(result.limit)}.")
                 elif result.failed:
-                    _say_if_old(change, finding["proof"], box, result)
-                    if result.hint:
-                        print(f"  The sandbox may be the reason: {one_line(result.hint)}.")
+                    old = _say_if_old(change, finding["proof"], box, result, say)
+                    hint = result.hint
+                    if hint:
+                        say(f"  The sandbox may be the reason: {one_line(hint)}.")
                 reason = one_line(result.detail.partition("\n")[0])
-                print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
+                say(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
                 proof = finding["proof"].expandtabs(4).splitlines()
-                print("".join(f"    {one_line(line)}\n" for line in proof))
+                say("".join(f"    {one_line(line)}\n" for line in proof))
+                add(
+                    change,
+                    finding,
+                    result.outcome,
+                    result.detail,
+                    failed_before=bool(old),
+                    sandbox_limit=result.limit if result.failed else "",
+                    sandbox_hint=hint,
+                )
     except KeyboardInterrupt:
+        # Standard output may be for a program, so it gets nothing that is not in its format.
+        stream = sys.stdout if say is print else sys.stderr
         for change in changes[number:]:
-            print(f"Not reviewed: {one_line(change.file)}")
+            print(f"Not reviewed: {one_line(change.file)}", file=stream)
         raise
+    return needs_packages
+
+
+def _say_summary(report: Report, needs_packages: bool, say) -> None:
+    shown = len(report.findings)
     if shown:
-        print("A failing test can also expect the wrong thing. Read it before you change the code.")
-    print(f"Files reviewed: {reviewed}. Findings: {shown}.", end="")
-    if hidden:
-        print(f" Hidden, because their own test does not fail: {hidden}.", end="")
-    if sandboxed:
-        print(f" Hidden, because only the sandbox stops their test: {sandboxed}.", end="")
-    print()
-    if unchanged:
-        names = ", ".join(map(one_line, unchanged))
-        print(f"Not asked, because only comments or formatting changed: {names}")
-    if only_moved:
-        names = ", ".join(map(one_line, only_moved))
-        print(f"Not asked, because the code only moved: {names}")
-    for reason in left_out:
-        print(f"Not reviewed: {one_line(reason)}")
+        say("A failing test can also expect the wrong thing. Read it before you change the code.")
+    say(f"Files reviewed: {report.reviewed}. Findings: {shown}.", end="")
+    if report.hidden:
+        say(f" Hidden, because their own test does not fail: {report.hidden}.", end="")
+    if report.hidden_for_sandbox:
+        number = report.hidden_for_sandbox
+        say(f" Hidden, because only the sandbox stops their test: {number}.", end="")
+    say()
+    if report.unchanged:
+        names = ", ".join(map(one_line, report.unchanged))
+        say(f"Not asked, because only comments or formatting changed: {names}")
+    if report.only_moved:
+        names = ", ".join(map(one_line, report.only_moved))
+        say(f"Not asked, because the code only moved: {names}")
+    for entry in report.not_reviewed:
+        say(f"Not reviewed: {one_line(entry['file'])}: {one_line(entry['reason'])}")
     if needs_packages:
-        print("Use --image with a Docker image that has pytest and the packages of your project.")
-    for path in saved:
-        print(f"Saved test: {one_line(str(path))}")
-    return 2 if left_out else 1 if shown else 0
+        say("Use --image with a Docker image that has pytest and the packages of your project.")
 
 
 def _ask(reviewer, change: Change, box) -> tuple[reviewers.Review | None, str]:
@@ -282,19 +323,23 @@ def _save_test(folder: Path, change: Change, finding: dict) -> Path:
         return path
 
 
-def _say_if_old(change: Change, proof: str, box, result: Result) -> None:
-    """Say so if a failed check of the test also fails on the code from before the change."""
+def _say_if_old(change: Change, proof: str, box, result: Result, say=print) -> str:
+    """Say so if a failed check of the test also fails on the code from before the change.
+
+    Return how it fails there, or "" if it does not.
+    """
     # A new file has no version before.
     if not change.before:
-        return
+        return ""
     old = box.run(replace(change, files=change.before_files), proof)
     if old.outcome != result.outcome:
-        return
+        return ""
     # Missing functions can cause import errors on the old version.
     if old.outcome == "crash" and old.detail.partition(":")[0] != result.detail.partition(":")[0]:
-        return
+        return ""
     reason = one_line(old.detail.partition("\n")[0])
-    print(f"  This test also fails without your change ({reason}).")
+    say(f"  This test also fails without your change ({reason}).")
+    return reason or old.outcome
 
 
 def _select_tasks(tasks: list[Task], names: list[str]) -> list[Task]:
@@ -328,15 +373,17 @@ def main(arguments: list[str] | None = None) -> int:
             base = options.base
             if base is None:
                 base = repo.default_base(options.repo)
-            return review(
-                options.repo,
-                base,
-                reviewer,
-                box,
-                options.all,
-                options.save_tests,
-                options.paths,
-            )
+            arguments = (options.repo, base, reviewer, box, options.all, options.save_tests)
+            arguments += (options.paths, options.format, options.sarif)
+            if options.format != "text" or os.environ.get("GITHUB_ACTIONS") != "true":
+                return review(*arguments)
+            # In the log of GitHub Actions, a line from a model must not be a workflow command.
+            resume = secrets.token_hex(16)
+            print(f"::stop-commands::{resume}", flush=True)
+            try:
+                return review(*arguments)
+            finally:
+                print(f"::{resume}::", flush=True)
         if options.only is not None and options.only < 1:
             raise ValueError(f"--only must be positive, got {options.only}")
         tasks = load(options.tasks)
@@ -462,6 +509,13 @@ def _parser() -> argparse.ArgumentParser:
     # The way that proved most bugs in the benchmark, see results/REPORT.md.
     own.add_argument("--style", choices=reviewers.STYLES, default="steps", help="how to ask")
     own.add_argument("--image", default=IMAGE, help="Docker image with your packages and pytest")
+    own.add_argument(
+        "--format",
+        choices=("text", "json", "github"),
+        default="text",
+        help="how to print: text, one JSON document, or annotations for GitHub Actions",
+    )
+    own.add_argument("--sarif", type=Path, metavar="FILE", help="also write the findings as SARIF")
     own.add_argument("--all", action="store_true", help="also show findings without a failing test")
     own.add_argument(
         "--allow-cloud",

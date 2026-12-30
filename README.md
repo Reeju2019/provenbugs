@@ -128,6 +128,26 @@ provenbugs review ollama:qwen3.5:9b --save-tests found
 Each test file starts with the problem as a comment. Existing files are kept, and the saved
 paths are listed at the end. With `--all`, tests from all displayed findings are saved.
 
+**For programs.** `--format json` prints one JSON document with every finding, its test and what the test did, and the files that were not reviewed. The progress still goes to standard error, and the exit code is the same.
+
+```bash
+provenbugs review ollama:qwen3.5:9b --format json > findings.json
+provenbugs review ollama:qwen3.5:9b --sarif findings.sarif
+```
+
+`--sarif` also writes the findings as [SARIF](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support), which editors such as VS Code open, and which GitHub shows at the line and in the Security tab. A finding whose test also failed before your change, or does not count, has the level `note`. GitHub shows a result on a pull request only if its line is part of the change. To upload the file in a workflow, add:
+
+```yaml
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: findings.sarif
+```
+
+This step needs `permissions: security-events: write`. A pull request from a fork gets only a read token, so there the upload fails: use `--format github` for those, which needs no right at all.
+
+In a log of GitHub Actions, `review` turns off workflow commands around its text, so a line that a model wrote cannot act as one.
+
 **What to expect:** in the benchmark, qwen3.5:9b asked in this way proved 17 of 48 bugs, and after the filter it still complained about 4 of 48 correct changes. The `review` command itself was tried on the first six pairs: it proved 4 of the 6 bugs, and raised no false alarm in the 4 correct changes that it finished. So silence does not mean that your code is right.
 
 Most files took between one and a half and five minutes on GitHub's computers, which have no graphics card. In 2 of those 12 reviews the model went round in circles for about 17 minutes and never finished its answer. `review` then asks once more with `--style plain`, which in the benchmark usually answered. If that answer does not finish either, the file is listed as not reviewed.
