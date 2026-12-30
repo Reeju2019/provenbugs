@@ -946,3 +946,35 @@ def test_the_files_are_counted_without_those_that_are_not_asked(tmp_path, git, c
     command = ["--no-sandbox", "review", "silent", "--repo", str(tmp_path), "--base", "main"]
     assert cli.main(command) == 0
     assert capsys.readouterr().err == "Reviewing 1 of 2: a.py ...\nReviewing 2 of 2: c.py ...\n"
+
+
+@pytest.mark.parametrize(
+    ("errors", "status", "said"),
+    [
+        (["unusable answer", ""], 0, "Files reviewed: 1."),
+        (["unusable answer", "unusable answer"], 2, "also not with --style plain"),
+    ],
+)
+def test_an_unfinished_answer_is_asked_again_in_plain(
+    tmp_path, git, monkeypatch, capsys, errors, status, said
+):
+    git("commit", "-qm", "Start", "--allow-empty")
+    write(tmp_path, {"a.py": "x = 1\n"})
+    answers = iter(errors)
+
+    def ask(self, change, pressure, box):
+        return reviewers.Review(error=next(answers))
+
+    monkeypatch.setattr(reviewers.Ollama, "review", ask)
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == status
+    captured = capsys.readouterr()
+    assert captured.err.count("Asking again with --style plain") == 1
+    assert said in captured.out
+    assert list(answers) == []
+
+
+def test_plain_is_not_asked_twice():
+    assert reviewers.Ollama("any").plain() is None
+    other = reviewers.Ollama("any", "steps").plain()
+    assert (other.style, other.name, other.model) == ("plain", "any", "any")

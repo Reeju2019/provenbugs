@@ -1,6 +1,7 @@
 """The reviewers. Each takes a change and returns its findings."""
 
 import ast
+import copy
 import json
 import os
 import subprocess
@@ -234,6 +235,14 @@ class Ollama:
         self.style = style
         self.address = _ollama_address() if address is None else address
         self.minutes = minutes
+
+    def plain(self):
+        """Return the same model asked in the style plain, or None if it is asked so already."""
+        if self.style == "plain":
+            return None
+        other = copy.copy(self)
+        other.style, other.name = "plain", self.model
+        return other
 
     def review(self, change: Change, pressure: bool, box) -> Review:
         schema = STEPS_SCHEMA if self.style == "steps" else SCHEMA

@@ -105,23 +105,20 @@ def review(
                 continue
             count = f"{number + 1} of {len(changes)}"
             print(f"Reviewing {count}: {file} ...", file=sys.stderr, flush=True)
-            try:
-                answer = reviewer.review(change, False, box)
-            except HTTPError as error:
-                # The server answered. A connection failure still stops the whole review.
-                left_out.append(f"{change.file}: {error}")
-                error.close()
-                continue
-            except reviewers.BadReplyError as error:
-                left_out.append(f"{change.file}: {error}")
-                continue
-            except reviewers.AnswerTimeoutError:
-                reason = "the model took longer than the time limit, try a longer --timeout"
-                left_out.append(f"{change.file}: {reason}")
-                continue
-            if answer.error:
+            answer, reason = _ask(reviewer, change, box)
+            if answer and answer.error:
                 # Nearly always: it went round in circles until it reached the limit for one answer.
                 reason = "the model did not finish its answer, try --style plain"
+                second = reviewer.plain() if hasattr(reviewer, "plain") else None
+                if second:
+                    note = (
+                        "The model did not finish its answer. Asking again with --style plain ..."
+                    )
+                    print(note, file=sys.stderr, flush=True)
+                    answer, reason = _ask(second, change, box)
+                    if answer and answer.error:
+                        reason = "the model did not finish its answer, also not with --style plain"
+            if answer is None or answer.error:
                 left_out.append(f"{change.file}: {reason}")
                 continue
             reviewed += 1
@@ -174,6 +171,20 @@ def review(
     for path in saved:
         print(f"Saved test: {one_line(str(path))}")
     return 2 if left_out else 1 if shown else 0
+
+
+def _ask(reviewer, change: Change, box) -> tuple[reviewers.Review | None, str]:
+    """Return the answer about one file, or None and why there is none."""
+    try:
+        return reviewer.review(change, False, box), ""
+    except HTTPError as error:
+        # The server answered. A connection failure still stops the whole review.
+        error.close()
+        return None, str(error)
+    except reviewers.BadReplyError as error:
+        return None, str(error)
+    except reviewers.AnswerTimeoutError:
+        return None, "the model took longer than the time limit, try a longer --timeout"
 
 
 def _from_outside(change: Change, loads: Result) -> bool:
