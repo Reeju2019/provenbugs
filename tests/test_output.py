@@ -105,10 +105,11 @@ def test_sarif_escapes_text_and_paths():
 
 
 def test_annotations_cannot_give_commands():
-    report = output.Report(findings=[finding(), finding(failed_before=True, line=None)])
+    findings = [finding(), finding(failed_before=True, line=None)]
+    report = output.Report(findings=findings, reviewed=1)
     report.leave_out("x.py", "::error::bad\nreply")
-    report.reviewed = 1
-    lines = output.annotations(report, cli.one_line)
+    lines = [output.annotation(found, cli.one_line) for found in findings]
+    lines += output.closing(report, cli.one_line)
     assert len(lines) == 4
     assert lines[0].startswith("::warning file=src/a b%2Cc%3Ad.py,line=3,title=provenbugs::50%25 ")
     assert lines[1].startswith("::notice file=src/a b%2Cc%3Ad.py,title=provenbugs::")
@@ -140,3 +141,21 @@ def test_the_text_elsewhere_has_no_commands_around_it(folder, review, capsys):  
     write(folder, {"src/other.py": "x = 1\n"})
     review()
     assert "::" not in capsys.readouterr().out
+
+
+def test_annotations_appear_at_once(folder, git, monkeypatch, capsys):  # noqa: F811
+    write(folder, {"a.py": "x = 2\n", "b.py": "x = 3\n"})
+    git("rm", "-qf", "long.py")
+    seen = []
+
+    class Slow:
+        def review(self, change, pressure, box):  # noqa: F811
+            # What was found before is already printed when the model starts on the next file.
+            seen.append(capsys.readouterr().out)
+            test = f"import {change.module}\nassert 0"
+            return reviewers.Review([{"line": 1, "problem": "Wrong.", "proof": test}])
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Slow())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(folder), "--format", "github"]
+    assert cli.main(command) == 1
+    assert seen[0] == "" and seen[1].startswith("::warning file=a.py,line=1,")

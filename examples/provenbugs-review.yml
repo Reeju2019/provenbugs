@@ -1,0 +1,64 @@
+# Lets an open model review each pull request, on the free computers of GitHub.
+# Copy this file to .github/workflows/provenbugs-review.yml in your repository.
+#
+# It needs no key and no rights except to read the code. Do not change `pull_request` to
+# `pull_request_target`: the tests of the model run code from the pull request.
+name: provenbugs review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to the pull request stops the review of the old one.
+concurrency:
+  group: provenbugs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # One minute or two for most files. ollama:qwen3.5:4b is faster and proves less.
+  MODEL: qwen3.5:9b
+  # "true" makes the check red if there are findings, or if a file could not be reviewed.
+  FAIL_ON_FINDINGS: "false"
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    # A large pull request must not use hours. Findings show up as they are made.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          # The code of the pull request, so that the lines are those that you see in it,
+          # with the history that says what it changes.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.13"
+      - run: pip install git+https://github.com/Reeju2019/provenbugs
+      - uses: actions/cache@v4
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ env.MODEL }}
+      - name: Install Ollama and get the model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl disable --now ollama || true
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          timeout 60 sh -c 'until ollama list > /dev/null 2>&1; do sleep 1; done'
+          ollama pull "$MODEL"
+      - name: Review
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          status=0
+          # Everything that decides is given here, so the repository cannot change it.
+          # If your code needs packages, build an image with them and pytest, and name it.
+          provenbugs review "ollama:$MODEL" --base "origin/$BASE" --image provenbugs-sandbox \
+            --timeout 20 --format github || status=$?
+          # 1: findings. 2: a file was not reviewed, or provenbugs could not run.
+          if [ "$FAIL_ON_FINDINGS" = true ]; then exit "$status"; fi
+          test "$status" -le 2

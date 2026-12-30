@@ -146,6 +146,8 @@ provenbugs review ollama:qwen3.5:9b --sarif findings.sarif
 
 This step needs `permissions: security-events: write`. A pull request from a fork gets only a read token, so there the upload fails: use `--format github` for those, which needs no right at all.
 
+**On every pull request.** Copy [this workflow](examples/provenbugs-review.yml) to `.github/workflows/` in your repository. A small model reviews the changed files on a free computer of GitHub, and each proven finding shows up at its line in the pull request. It only reads your code, needs no key, and does not make the check red unless you ask it to. It costs nothing for a public repository; a private one uses the minutes of its plan, often several for each file.
+
 In a log of GitHub Actions, `review` turns off workflow commands around its text, so a line that a model wrote cannot act as one.
 
 **What to expect:** in the benchmark, qwen3.5:9b asked in this way proved 17 of 48 bugs, and after the filter it still complained about 4 of 48 correct changes. The `review` command itself was tried on the first six pairs: it proved 4 of the 6 bugs, and raised no false alarm in the 4 correct changes that it finished. So silence does not mean that your code is right.

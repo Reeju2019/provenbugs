@@ -128,31 +128,27 @@ def sarif(report: Report, version: str) -> str:
     return json.dumps(document, indent=2) + "\n"
 
 
-def annotations(report: Report, clean: Callable[[str], str]) -> list[str]:
-    """Return workflow commands that GitHub Actions shows at the lines of a pull request."""
-
+def _command(kind: str, message: str, file: str, line: int | None, clean) -> str:
     def escape(text: str) -> str:
         return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
-    def command(kind: str, message: str, file: str, line: int | None = None) -> str:
-        where = "file=" + escape(clean(file)).replace(":", "%3A").replace(",", "%2C")
-        if line is not None:
-            where += f",line={line}"
-        lines = "\n".join(map(clean, message.split("\n")))
-        return f"::{kind} {where},title=provenbugs::{escape(lines)}"
+    where = "file=" + escape(clean(file)).replace(":", "%3A").replace(",", "%2C")
+    if line is not None:
+        where += f",line={line}"
+    lines = "\n".join(map(clean, message.split("\n")))
+    return f"::{kind} {where},title=provenbugs::{escape(lines)}"
 
-    found = [
-        command(
-            "warning" if proves(finding) else "notice",
-            _message(finding),
-            finding["file"],
-            finding["line"],
-        )
-        for finding in report.findings
-    ]
+
+def annotation(finding: dict, clean: Callable[[str], str]) -> str:
+    """Return the workflow command that shows a finding at its line of a pull request."""
+    kind = "warning" if proves(finding) else "notice"
+    return _command(kind, _message(finding), finding["file"], finding["line"], clean)
+
+
+def closing(report: Report, clean: Callable[[str], str]) -> list[str]:
+    """Return the commands for what was not reviewed, and a summary line."""
     left = [
-        command("notice", f"Not reviewed: {entry['reason']}", entry["file"])
+        _command("notice", f"Not reviewed: {entry['reason']}", entry["file"], None, clean)
         for entry in report.not_reviewed
     ]
-    summary = f"Files reviewed: {report.reviewed}. Findings: {len(report.findings)}."
-    return [*found, *left, summary]
+    return [*left, f"Files reviewed: {report.reviewed}. Findings: {len(report.findings)}."]

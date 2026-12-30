@@ -68,12 +68,15 @@ def review(
     for reason in left_out:
         report.leave_out(*reason.rpartition(": ")[::2])
     say = print if form == "text" else _say_nothing
+    # An annotation is printed at once, so that it is not lost if the job runs out of time.
+    note = _print_annotation if form == "github" else _say_nothing
     saved = []
     needs_packages = False
     if not changes and not left_out:
         say(f"No Python file has changed since {base}.")
     else:
-        needs_packages = _look(changes, reviewer, box, show_all, save_tests, report, saved, say)
+        options = (show_all, save_tests, report, saved, say, note)
+        needs_packages = _look(changes, reviewer, box, *options)
         _say_summary(report, needs_packages, say)
     for path in saved:
         say(f"Saved test: {one_line(str(path))}")
@@ -83,7 +86,7 @@ def review(
     if form == "json":
         print(output.as_json(report), end="")
     elif form == "github":
-        print(*output.annotations(report, one_line), sep="\n")
+        print(*output.closing(report, one_line), sep="\n")
     return report.status
 
 
@@ -91,7 +94,11 @@ def _say_nothing(*_, **__) -> None:
     pass
 
 
-def _look(changes, reviewer, box, show_all, save_tests, report, saved, say) -> bool:
+def _print_annotation(finding: dict) -> None:
+    print(output.annotation(finding, one_line), flush=True)
+
+
+def _look(changes, reviewer, box, show_all, save_tests, report, saved, say, note) -> bool:
     """Review each change into the report. Return True if a package is missing in the sandbox."""
 
     def add(change: Change, finding: dict, outcome: str, detail: str, **more) -> None:
@@ -102,6 +109,7 @@ def _look(changes, reviewer, box, show_all, save_tests, report, saved, say) -> b
             | {"failed_before": False, "sandbox_limit": "", "sandbox_hint": ""}
             | more
         )
+        note(report.findings[-1])
 
     # An answer takes minutes, and there is nothing to find where the code stays the same.
     # A move can break an import, so a moved file is looked at first.
@@ -132,7 +140,9 @@ def _look(changes, reviewer, box, show_all, save_tests, report, saved, say) -> b
                 report.only_moved.append(change.file)
                 continue
             count = f"{number + 1} of {len(changes)}"
-            print(f"Reviewing {count}: {file} ...", file=sys.stderr, flush=True)
+            # GitHub Actions takes "##[" in any line of a log for a command.
+            progress = f"Reviewing {count}: {file.replace('##[', '## [')} ..."
+            print(progress, file=sys.stderr, flush=True)
             answer, reason = _ask(reviewer, change, box)
             if answer and answer.error:
                 # Nearly always: it went round in circles until it reached the limit for one answer.
