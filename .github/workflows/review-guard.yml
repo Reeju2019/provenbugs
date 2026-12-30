@@ -28,6 +28,9 @@ jobs:
       - name: Compare the merge result with its first parent
         id: diff
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.id != github.event.repository.id }}
           SCOPE: ${{ vars[format('PROVENBUGS_SCOPE_{0}', github.event.number)] }}
         shell: python3 -I {0}
         run: |
@@ -66,6 +69,32 @@ jobs:
               for path in sorted(files.keys() - excluded, key=os.fsencode):
                   result.update(b" ".join(files[path]) + b"\t" + os.fsencode(path) + b"\0")
               return result.hexdigest()
+
+
+          def fork_scope():
+              # The base repository owns this branch. Never read approval data from the PR.
+              import base64
+              import urllib.error
+              import urllib.request
+
+              number = int(os.environ["PR_NUMBER"])
+              path = f".github/review-scopes/{number}.txt"
+              url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+              request = urllib.request.Request(
+                  f"{url}/contents/{path}?ref=refs/heads/review-scopes",
+                  headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"]},
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      data = json.load(response)
+              except urllib.error.HTTPError as error:
+                  if error.code != 404:
+                      raise
+                  print(f"Missing {path} on the base repository's review-scopes branch.")
+                  return ""
+              if data["type"] != "file" or data["encoding"] != "base64" or data["path"] != path:
+                  raise SystemExit("Expected a regular scope file on review-scopes.")
+              return base64.b64decode(data["content"]).decode("utf-8")
 
 
           def read_scope(value):
@@ -316,7 +345,8 @@ jobs:
 
           if revision("HEAD") != os.environ["GITHUB_SHA"]:
               raise SystemExit("The checkout does not match the requested merge commit.")
-          summary, blocked, review = inspect("HEAD", os.environ.get("SCOPE", ""))
+          scope = fork_scope() if os.environ["IS_FORK"] == "true" else os.environ.get("SCOPE", "")
+          summary, blocked, review = inspect("HEAD", scope)
           Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(summary, encoding="utf-8")
           if blocked:
               raise SystemExit("See the Actions run summary for blocked files.")
@@ -333,14 +363,25 @@ jobs:
       name: provenbugs-review
       deployment: false
     steps:
-      - name: Confirm the review environment was configured
+      - name: Verify the protected review environment
         env:
-          CONFIGURED: ${{ vars.PROVENBUGS_REVIEW_CONFIGURED }}
+          OWNER_ID: ${{ github.event.repository.owner.id }}
+        shell: python3 -I {0}
         run: |
-          if [ "$CONFIGURED" != "yes" ]; then
-            echo "Configure the protected provenbugs-review environment first."
-            exit 1
-          fi
+          import json
+          import os
+          import urllib.request
+
+          url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+          with urllib.request.urlopen(url + "/environments/provenbugs-review", timeout=15) as response:
+              environment = json.load(response)
+          reviewers = [
+              (entry["type"], entry["reviewer"]["id"])
+              for rule in environment["protection_rules"] if rule["type"] == "required_reviewers"
+              for entry in rule["reviewers"]
+          ]
+          if environment.get("can_admins_bypass") is not False or reviewers != [("User", int(os.environ["OWNER_ID"]))]:
+              raise SystemExit("Require the repository owner alone and disable administrator bypass.")
 
   gate:
     name: ProvenBugs PR guard
