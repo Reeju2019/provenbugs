@@ -394,6 +394,7 @@ def test_an_error_cannot_give_commands_to_the_terminal(folder, review, capsys):
 
 HALF = "def half(n):\n    return n // 2\n"
 ADDED = HALF + "\n\ndef double(n):\n    return n * 2\n"
+DIV_ZERO = "def half(n):\n    return n / 0\n"
 CALL = "from maths import half\nassert half(5) == 2.5"
 
 
@@ -409,6 +410,15 @@ CALL = "from maths import half\nassert half(5) == 2.5"
             CALL,
             "(assert 2 == 2.5)",
         ),
+        # Only a matching error type identifies an existing crash.
+        (
+            {"maths.py": DIV_ZERO},
+            {"maths.py": DIV_ZERO + "\nx = 1\n"},
+            CALL,
+            "(ZeroDivisionError: division by zero)",
+        ),
+        ({"maths.py": "def half(n):\n    return n + None\n"}, {"maths.py": DIV_ZERO}, CALL, None),
+        ({"maths.py": "x = 1\n"}, {"maths.py": DIV_ZERO}, CALL, None),
         # The change brings the bug in.
         ({"maths.py": HALF.replace("//", "/")}, {"maths.py": HALF}, CALL, None),
         # It brings it in through another file, which was changed or removed.
@@ -719,3 +729,14 @@ def test_selection_outside_repository_is_reported(folder, monkeypatch):
     monkeypatch.chdir(folder)
     with pytest.raises(ValueError, match="outside the repository"):
         repo.changes(folder, "main", [Path("..")])
+
+
+@pytest.mark.parametrize("previous", ["timeout", "pass"])
+def test_timeout_is_only_marked_when_the_old_test_also_times_out(capsys, previous):
+    class Box:
+        def run(self, change, proof):
+            return sandbox.Result(previous, "Time limit reached")
+
+    change = Change("", "", "maths.py", OLD, NEW, {})
+    cli._say_if_old(change, CALL, Box(), sandbox.Result("timeout"))
+    assert ("also fails without your change" in capsys.readouterr().out) == (previous == "timeout")
