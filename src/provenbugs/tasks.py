@@ -25,6 +25,8 @@ class Change:
     root: str = "."
     # The same files as they were before the whole change. Only a change from git has them.
     before_files: dict[str, bytes] = field(default_factory=dict)
+    # Files of the repository that the tests cannot have: links, and what is too large.
+    missing: tuple[str, ...] = ()
 
     @property
     def module(self) -> str:

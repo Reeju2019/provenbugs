@@ -69,7 +69,7 @@ def review(
     if not changes and not left_out:
         print(f"No Python file has changed since {base}.")
         return 0
-    shown = hidden = reviewed = 0
+    shown = hidden = sandboxed = reviewed = 0
     saved = []
     # An answer takes minutes, and there is nothing to find where the code stays the same.
     unchanged = [change.file for change in changes if _same_code(change)]
@@ -110,14 +110,21 @@ def review(
                 if not result.failed and not show_all:
                     hidden += 1
                     continue
+                if result.failed and result.limit and not show_all:
+                    sandboxed += 1
+                    continue
                 if save_tests is not None:
                     saved.append(_save_test(save_tests, change, finding))
                 shown += 1
                 where = file if finding["line"] is None else f"{file}:{finding['line']}"
                 # The model wrote this, and can copy terminal commands from the code it reviews.
                 print(f"{where}: {one_line(finding['problem'])}")
-                if result.failed:
+                if result.failed and result.limit:
+                    print(f"  This does not count: {one_line(result.limit)}.")
+                elif result.failed:
                     _say_if_old(change, finding["proof"], box, result)
+                    if result.hint:
+                        print(f"  The sandbox may be the reason: {one_line(result.hint)}.")
                 reason = one_line(result.detail.partition("\n")[0])
                 print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
                 proof = finding["proof"].expandtabs(4).splitlines()
@@ -129,7 +136,11 @@ def review(
     if shown:
         print("A failing test can also expect the wrong thing. Read it before you change the code.")
     print(f"Files reviewed: {reviewed}. Findings: {shown}.", end="")
-    print(f" Hidden, because their own test does not fail: {hidden}." if hidden else "")
+    if hidden:
+        print(f" Hidden, because their own test does not fail: {hidden}.", end="")
+    if sandboxed:
+        print(f" Hidden, because only the sandbox stops their test: {sandboxed}.", end="")
+    print()
     if unchanged:
         names = ", ".join(map(one_line, unchanged))
         print(f"Not asked, because only comments or formatting changed: {names}")

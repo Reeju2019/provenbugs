@@ -776,3 +776,42 @@ def test_only_a_change_of_the_code_is_asked(tmp_path, git, monkeypatch, capsys, 
     assert (note in text) != asked
     if not asked:
         assert seen == [] and status == 0
+
+
+def test_a_failure_that_only_the_sandbox_causes_is_not_shown(tmp_path, git, monkeypatch, capsys):
+    write(tmp_path, {"rows.csv": b"1\n" * repo.MAX_FILE, "shop.py": "x = 1\n"})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    count = "def count():\n    return len(open('rows.csv').readlines())\n"
+    write(tmp_path, {"shop.py": count + "def url():\n    import os\n    return os.environ['U']\n"})
+
+    (change,), _ = repo.changes(tmp_path, "main")
+    assert change.missing == ("rows.csv",)
+
+    class Reviewer:
+        def review(self, change, pressure, box):
+            return reviewers.Review(
+                [
+                    {
+                        "line": 2,
+                        "problem": "Data.",
+                        "proof": "from shop import count\nassert count()",
+                    },
+                    {
+                        "line": 5,
+                        "problem": "Setting.",
+                        "proof": "from shop import url\nassert url()",
+                    },
+                ]
+            )
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Reviewer())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == 1
+    text = capsys.readouterr().out
+    assert "Data." not in text and "Setting." in text
+    assert "The sandbox may be the reason: it does not have your environment variable U." in text
+    assert "Findings: 1. Hidden, because only the sandbox stops their test: 1." in text
+    assert cli.main([*command, "--all"]) == 1
+    text = capsys.readouterr().out
+    assert "This does not count: rows.csv is not in the sandbox" in text

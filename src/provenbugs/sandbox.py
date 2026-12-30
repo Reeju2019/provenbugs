@@ -26,6 +26,8 @@ KEPT = (
     "LC_ALL",
     "LC_CTYPE",
     "LD_LIBRARY_PATH",
+    # No secret, and without it code that starts a program would fail only here.
+    "PATH",
     "SYSTEMROOT",
     "TEMP",
     "TMP",
@@ -40,11 +42,19 @@ OUTCOMES = FAILED | {"pass", "invalid"}
 INSIDE = package_files("provenbugs").joinpath("inside.py").read_text(encoding="utf-8")
 
 
-class Result(NamedTuple):
-    """What a test said about the code, and why it did not pass."""
-
+class _Answer(NamedTuple):
     outcome: str
     detail: str = ""
+
+
+class Result(_Answer):
+    """What a test said about the code, and why it did not pass.
+
+    The benchmark saves only `outcome` and `detail`. `limit` says why the failure is the fault of
+    the sandbox and cannot count. `hint` says why it may be.
+    """
+
+    limit = hint = ""
 
     @property
     def failed(self) -> bool:
@@ -68,9 +78,15 @@ def _paths(change: Change) -> list[str]:
 
 
 def _run(
-    command: list[str], change: Change, test: str, env: dict[str, str] | None = None
+    command: list[str],
+    change: Change,
+    test: str,
+    env: dict[str, str] | None = None,
+    network: bool = False,
 ) -> Result:
     job = {
+        "network": network,
+        "missing": change.missing,
         "files": {name: base64.b64encode(data).decode() for name, data in change.files.items()},
         "paths": _paths(change),
         "test": test,
@@ -102,6 +118,7 @@ def _run(
         if "error" in answer:
             raise SandboxError(answer["error"])
         result = Result(*answer["result"])
+        result.limit, result.hint = str(answer["limit"]), str(answer["hint"])
     except (ValueError, KeyError, TypeError):
         return Result("invalid", "The test stopped without a result.")
     return result if result.outcome in OUTCOMES else Result("invalid", "Unknown result.")
@@ -167,4 +184,5 @@ class Process:
 
     def run(self, change: Change, test: str) -> Result:
         env = {name: os.environ[name] for name in KEPT if name in os.environ}
-        return _run([sys.executable, "-B", "-I", "-c", INSIDE], change, test, env)
+        command = [sys.executable, "-B", "-I", "-c", INSIDE]
+        return _run(command, change, test, env, network=True)

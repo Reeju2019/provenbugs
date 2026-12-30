@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+from dataclasses import replace
 
 import pytest
 from helpers import TASKS, finding, project
@@ -255,3 +256,130 @@ def test_without_docker_a_test_does_not_get_your_variables(monkeypatch):
     monkeypatch.setenv("DEPLOY_TOKEN", "made-up-token")
     read = "import os\nassert os.environ.get('DEPLOY_TOKEN') is None, os.environ['DEPLOY_TOKEN']"
     assert Process().run(HALF, read) == ("pass", "")
+
+
+def shop(body, missing=()):
+    """Return a change to shop.py with a function `f` of this body."""
+    change = project({"shop.py": "def f():\n" + "".join(f"    {line}\n" for line in body)})
+    return replace(change, missing=missing)
+
+
+CALL = "from shop import f\nassert f() == 1"
+FETCH = ["from urllib.request import urlopen", "return urlopen('http://example.org').status"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        FETCH,
+        # The code handles the error, and then the test fails without it.
+        [
+            "try:",
+            "    import socket; socket.create_connection(('example.org', 80))",
+            "except OSError:",
+            "    return None",
+        ],
+        ["import socket", "return socket.socket().connect(('192.0.2.1', 80))"],
+        # Nothing listens here, and on the computer of a person a server might.
+        ["import socket", "return socket.create_connection(('localhost', 1))"],
+    ],
+)
+def test_a_failure_for_lack_of_network_does_not_count(box, body):
+    result = box.run(shop(body), CALL)
+    assert result.failed
+    if isinstance(box, Docker):
+        assert result.limit
+    else:
+        # Without Docker, the test has the network of the computer.
+        assert not result.limit
+
+
+@pytest.mark.parametrize(
+    ("body", "test"),
+    [
+        # The test puts its own function in the place of the network: this can be a real bug.
+        (
+            FETCH,
+            "import urllib.request\nfrom urllib.error import URLError\n"
+            "def lost(*_):\n    raise URLError('lost')\n"
+            "urllib.request.urlopen = lost\n" + CALL,
+        ),
+        # A server that the test starts itself works, as on any computer.
+        (
+            [
+                "import socket",
+                "server = socket.create_server(('127.0.0.1', 0))",
+                "socket.create_connection(server.getsockname()).close()",
+                "return 2",
+            ],
+            CALL,
+        ),
+        # An address in numbers is read without a network.
+        (["import socket", "socket.getaddrinfo('192.0.2.1', 80)", "return 2"], CALL),
+        (["return None.strip()"], CALL),
+    ],
+)
+def test_other_failures_count(box, body, test):
+    result = box.run(shop(body), test)
+    assert (result.limit, result.hint) == ("", "")
+
+
+def test_a_timeout_after_reaching_for_the_network_does_not_count(box, monkeypatch):
+    monkeypatch.setattr(sandbox, "SECONDS", 3)
+    again = [
+        "import socket, time",
+        "while True:",
+        "    try:",
+        "        socket.create_connection(('example.org', 80), timeout=0.1)",
+        "    except OSError:",
+        "        time.sleep(0.1)",
+    ]
+    result = box.run(shop(again), CALL)
+    if isinstance(box, Docker):
+        assert (result.outcome, bool(result.limit)) == ("timeout", True)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        ["return len(open('data/rows.csv').readlines())"],
+        [
+            "from pathlib import Path",
+            "path = Path(__file__).parent / 'data' / 'rows.csv'",
+            "try:",
+            "    return path.read_text()",
+            "except OSError:",
+            "    return None",
+        ],
+    ],
+)
+def test_a_file_that_was_not_copied_does_not_count(box, body):
+    result = box.run(shop(body, missing=("data/rows.csv",)), CALL)
+    assert result.failed and "data/rows.csv is not in the sandbox" in result.limit
+    # A file that was never there is the business of the code.
+    assert box.run(shop(body), CALL).limit == ""
+
+
+@pytest.mark.parametrize(
+    ("body", "hint"),
+    [
+        (["import os", "return os.environ['SHOP_URL']"], "environment variable SHOP_URL"),
+        (["return input('How many? ')"], "asks for input"),
+        (["import subprocess", "return subprocess.run(['no-such-program'])"], "no-such-program"),
+    ],
+)
+def test_a_failure_says_if_the_sandbox_may_be_the_reason(box, body, hint):
+    result = box.run(shop(body), CALL)
+    # It can be a real bug, so it still counts.
+    assert result.failed and result.limit == ""
+    assert hint in result.hint
+
+
+def test_the_home_folder_can_be_written(box):
+    body = [
+        "from pathlib import Path",
+        "path = Path.home() / '.shop'",
+        "path.write_text('1')",
+        "return int(path.read_text())",
+    ]
+    assert box.run(shop(body), CALL) == ("pass", "")

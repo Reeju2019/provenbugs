@@ -39,6 +39,7 @@ def changes(
     start = _git(folder, "merge-base", base, "HEAD").strip()
     names = _names(folder, "ls-files", "--cached", "--others", "--exclude-standard")
     files = _read(folder, names)
+    missing = tuple(name for name in names if name not in files and (folder / name).is_file())
     before_files = _files_at(folder, start, files)
     message = _git(folder, "log", "--reverse", "--format=%B", f"{start}..HEAD").strip()
     if len(message) > MAX_MESSAGE:
@@ -87,6 +88,7 @@ def changes(
             files=files,
             root=_root(name, files),
             before_files=before_files,
+            missing=missing,
         )
         if len(change.after) + len(change.diff) > MAX_LETTERS:
             left_out.append(f"{name}: too long for the model")
