@@ -601,3 +601,46 @@ def test_the_copies_keep_the_names_that_others_see():
         assert f"{kept}_" not in text
     change = project({"a.py": text})
     assert Process().run(change, "from a import total\nassert total([1, 2], 3) == 4")[0] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("model", "cloud"),
+    [
+        ("gemma4:cloud", True),
+        ("gpt-oss:20b-cloud", True),
+        ("pretend", False),
+        # A name that does not say it: only Ollama knows where the model runs.
+        ("renamed", True),
+        ("cloudy:7b", False),
+    ],
+)
+def test_a_cloud_model_needs_permission(monkeypatch, tmp_path, capsys, model, cloud):
+    entries = [{"name": "renamed:latest", "digest": "0" * 12, "remote_host": "https://ollama.com"}]
+    monkeypatch.setattr(reviewers.Ollama, "_request", lambda *_, **__: {"models": entries})
+    monkeypatch.setattr(cli, "review", lambda *_, **__: 0)
+    command = ["--no-sandbox", "review", f"ollama:{model}", "--repo", str(tmp_path), "--base", "x"]
+    assert cli.main(command) == (2 if cloud else 0)
+    assert ("would leave this computer" in capsys.readouterr().err) == cloud
+    assert cli.main([*command, "--allow-cloud"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("host", "said"),
+    [
+        ("", None),
+        ("localhost:1234", None),
+        ("http://[::1]:11434", None),
+        ("gpu", "http://gpu:11434"),
+        ("https://me:secret@models.example.org", "https://models.example.org"),
+    ],
+)
+def test_another_computer_is_named(monkeypatch, tmp_path, capsys, host, said):
+    monkeypatch.setenv("OLLAMA_HOST", host)
+    monkeypatch.setattr(reviewers.Ollama, "_request", lambda *_, **__: {"models": []})
+    monkeypatch.setattr(cli, "review", lambda *_, **__: 0)
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "x"]
+    assert cli.main(command) == 0
+    err = capsys.readouterr().err
+    assert err == (f"provenbugs: your code is sent to {said}\n" if said else "")
+    assert "secret" not in err

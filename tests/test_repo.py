@@ -966,6 +966,7 @@ def test_an_unfinished_answer_is_asked_again_in_plain(
         return reviewers.Review(error=next(answers))
 
     monkeypatch.setattr(reviewers.Ollama, "review", ask)
+    monkeypatch.setattr(reviewers.Ollama, "_entry", lambda self: {})
     command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
     assert cli.main(command) == status
     captured = capsys.readouterr()

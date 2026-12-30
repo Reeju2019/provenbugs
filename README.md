@@ -11,7 +11,7 @@ It is two things:
 - **A benchmark:** 48 small Python changes, each once with a bug and once as a correct twin.
 - **A tool:** `provenbugs review` lets a model on your own computer review your changes, and hides every finding whose test does not fail.
 
-It costs nothing, needs no key, and no code leaves your computer.
+It costs nothing and needs no key, and with a model that you downloaded no code leaves your computer.
 
 **[Open the results and read every answer](https://reeju2019.github.io/Reeju-Portfolio/provenbugs/)**
 
@@ -88,7 +88,9 @@ No AI judges another AI. Every score comes from running tests, so the same answe
 
 You need Python 3.11 or later, [Docker](https://docs.docker.com/get-docker/), and [Ollama](https://ollama.com).
 
-By default, provenbugs uses Ollama at `http://127.0.0.1:11434`. To use another server, set `OLLAMA_HOST` (for example, `http://gpu:11434`). Your code is sent to that address for review.
+By default, provenbugs uses Ollama at `http://127.0.0.1:11434`. To use another server, set `OLLAMA_HOST` (for example, `http://gpu:11434`). Your code is sent to that address for review, and `review` says so.
+
+Ollama also has [cloud models](https://docs.ollama.com/cloud), with names such as `gemma4:cloud` or `gpt-oss:20b-cloud`. It passes the question to them on ollama.com, and your code with it, so `review` stops unless you add `--allow-cloud`.
 
 **Review your own changes.** This compares the current state of a repository with the branch that `origin/HEAD` points to, or else `main` or `master`; name another one with `--base`:
 

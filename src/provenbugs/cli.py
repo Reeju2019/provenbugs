@@ -322,6 +322,8 @@ def main(arguments: list[str] | None = None) -> int:
     try:
         if options.command == "review":
             reviewer = reviewers.create(options.reviewer, options.style, minutes=options.timeout)
+            if isinstance(reviewer, reviewers.Ollama):
+                _say_where_code_goes(reviewer, options.allow_cloud)
             box = Process() if options.no_sandbox else Docker(options.image)
             base = options.base
             if base is None:
@@ -372,6 +374,18 @@ def main(arguments: list[str] | None = None) -> int:
     except (OSError, ValueError, SandboxError) as error:
         print(f"provenbugs: {one_line(str(error))}", file=sys.stderr)
         return 2
+
+
+def _say_where_code_goes(reviewer: reviewers.Ollama, allow_cloud: bool) -> None:
+    """Stop before code goes to a cloud model, and name another computer that gets it."""
+    if not allow_cloud and reviewer.cloud():
+        raise ValueError(
+            f"{reviewer.model} runs on the servers of Ollama, so your code would leave this "
+            "computer. Add --allow-cloud if that is fine."
+        )
+    if not reviewers.is_this_computer(reviewer.address):
+        address = one_line(reviewers.shown_address(reviewer.address))
+        print(f"provenbugs: your code is sent to {address}", file=sys.stderr)
 
 
 def _part(text: str) -> tuple[int, int]:
@@ -449,6 +463,11 @@ def _parser() -> argparse.ArgumentParser:
     own.add_argument("--style", choices=reviewers.STYLES, default="steps", help="how to ask")
     own.add_argument("--image", default=IMAGE, help="Docker image with your packages and pytest")
     own.add_argument("--all", action="store_true", help="also show findings without a failing test")
+    own.add_argument(
+        "--allow-cloud",
+        action="store_true",
+        help="allow a cloud model of Ollama, which gets your code on ollama.com",
+    )
     own.add_argument(
         "--timeout",
         type=_minutes,

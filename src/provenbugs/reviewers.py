@@ -2,6 +2,7 @@
 
 import ast
 import copy
+import ipaddress
 import json
 import os
 import subprocess
@@ -216,6 +217,21 @@ def _ollama_address() -> str:
     return url._replace(netloc=server).geturl()
 
 
+def is_this_computer(address: str) -> bool:
+    """Return True if what is sent to this address stays on this computer."""
+    host = urllib.parse.urlsplit(address).hostname or ""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def shown_address(address: str) -> str:
+    """Return the address without a name and password, which a log must not show."""
+    url = urllib.parse.urlsplit(address)
+    return url._replace(netloc=url.netloc.rpartition("@")[2]).geturl()
+
+
 class Ollama:
     """A model served by Ollama (https://ollama.com)."""
 
@@ -235,6 +251,14 @@ class Ollama:
         self.style = style
         self.address = _ollama_address() if address is None else address
         self.minutes = minutes
+
+    def cloud(self) -> str:
+        """Return where this model really runs if Ollama only passes the question on, else ""."""
+        if self.model.endswith((":cloud", "-cloud")):
+            return "https://ollama.com"
+        # The name need not say it, so ask Ollama too.
+        entry = self._entry()
+        return str(entry.get("remote_host") or entry.get("remote_model") or "")
 
     def plain(self):
         """Return the same model asked in the style plain, or None if it is asked so already."""
@@ -274,13 +298,17 @@ class Ollama:
             ]
         return review
 
+    def _entry(self) -> dict:
+        """Return what Ollama says about this model, or {} if it does not have it."""
+        models = self._request("/api/tags", timeout=60)["models"]
+        entries = {m["name"]: m for m in models}
+        if self.model in entries or ":" in self.model.rsplit("/", 1)[-1]:
+            return entries.get(self.model, {})
+        return entries.get(f"{self.model}:latest", {})
+
     def _find_build(self) -> str:
         """Return which version of the model this is: names such as "qwen3.5:4b" can change."""
-        models = self._request("/api/tags", timeout=60)["models"]
-        builds = {m["name"]: m["digest"][:12] for m in models}
-        if self.model in builds or ":" in self.model.rsplit("/", 1)[-1]:
-            return builds.get(self.model, "")
-        return builds.get(f"{self.model}:latest", "")
+        return self._entry().get("digest", "")[:12]
 
     def _request(self, path: str, *, timeout: float, body: dict | None = None) -> dict:
         request = urllib.request.Request(  # noqa: S310
