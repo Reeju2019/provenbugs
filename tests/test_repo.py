@@ -704,3 +704,34 @@ def test_timeout_is_only_marked_when_the_old_test_also_times_out(capsys, previou
     change = Change("", "", "maths.py", OLD, NEW, {})
     cli._say_if_old(change, CALL, Box(), sandbox.Result("timeout"))
     assert ("also fails without your change" in capsys.readouterr().out) == (previous == "timeout")
+
+
+def test_a_repeated_test_and_a_made_up_line(folder, git, monkeypatch, capsys):
+    git("rm", "-qf", "long.py")
+
+    class Repeater:
+        def review(self, change, pressure, box):
+            test = START + "2.5"
+            return reviewers.Review(
+                [
+                    {"line": 999, "problem": "Made up.", "proof": test},
+                    {"line": 2, "problem": "The same again.", "proof": test + "  \n\n"},
+                    {"line": -3, "problem": "No test.", "proof": ""},
+                    {"line": 0, "problem": "No test either.", "proof": ""},
+                ]
+            )
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Repeater())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]
+    destination = folder / "found"
+    assert cli.main([*command, "--save-tests", str(destination)]) == 1
+    text = capsys.readouterr().out
+    assert "src/maths/half.py: Made up." in text
+    assert "999" not in text and "The same again." not in text
+    assert "Findings: 1. Hidden, because their own test does not fail: 2." in text
+    assert [path.name for path in destination.iterdir()] == ["test_half_no_line.py"]
+    # Two findings without a test are not known to be the same.
+    assert cli.main([*command, "--all"]) == 1
+    text = capsys.readouterr().out
+    assert "src/maths/half.py: No test." in text and "src/maths/half.py: No test either." in text
+    assert "Findings: 3." in text

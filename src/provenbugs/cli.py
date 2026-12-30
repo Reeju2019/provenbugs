@@ -101,7 +101,7 @@ def review(
                 left_out.append(f"{change.file}: {reason}")
                 continue
             reviewed += 1
-            for finding in answer.findings:
+            for finding in _once(change, answer.findings):
                 result = box.run(change, finding["proof"])
                 if not result.failed and not show_all:
                     hidden += 1
@@ -109,8 +109,9 @@ def review(
                 if save_tests is not None:
                     saved.append(_save_test(save_tests, change, finding))
                 shown += 1
+                where = file if finding["line"] is None else f"{file}:{finding['line']}"
                 # The model wrote this, and can copy terminal commands from the code it reviews.
-                print(f"{file}:{finding['line']}: {one_line(finding['problem'])}")
+                print(f"{where}: {one_line(finding['problem'])}")
                 if result.failed:
                     _say_if_old(change, finding["proof"], box, result)
                 reason = one_line(result.detail.partition("\n")[0])
@@ -134,10 +135,29 @@ def review(
     return 2 if left_out else 1 if shown else 0
 
 
+def _once(change: Change, findings: list[dict]) -> list[dict]:
+    """Return each test once, and no line number that the file does not have.
+
+    Small models repeat themselves, and make up lines.
+    """
+    lines = change.after.removesuffix("\n").count("\n") + 1
+    found, seen = [], set()
+    for finding in findings:
+        test = "\n".join(line.rstrip() for line in finding["proof"].split("\n")).rstrip()
+        # Without a test, two findings have nothing that shows they are the same.
+        if test and test in seen:
+            continue
+        seen.add(test)
+        line = finding["line"] if 1 <= finding["line"] <= lines else None
+        found.append(finding | {"line": line})
+    return found
+
+
 def _save_test(folder: Path, change: Change, finding: dict) -> Path:
     """Create a proof file without replacing an existing test, even during another review."""
     folder.mkdir(parents=True, exist_ok=True)
-    stem = f"test_{Path(change.file).stem}_{finding['line']}"
+    line = "no_line" if finding["line"] is None else finding["line"]
+    stem = f"test_{Path(change.file).stem}_{line}"
     lines = finding["problem"].splitlines()
     lines += [f"Only provenbugs knows {path} as {name}." for name, path in change.aliases.items()]
     comments = "".join(f"# {one_line(line)}\n" for line in lines)
