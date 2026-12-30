@@ -13,7 +13,7 @@ from threading import TIMEOUT_MAX
 from unicodedata import category
 from urllib.error import HTTPError
 
-from . import output, repo, reviewers, settings
+from . import output, repo, requirements, reviewers, settings
 from .cache import Cache
 from .output import SAID, Report
 from .report import report
@@ -282,7 +282,10 @@ def _say_summary(report: Report, needs_packages: bool, say) -> None:
     for entry in report.not_reviewed:
         say(f"Not reviewed: {one_line(entry['file'])}: {one_line(entry['reason'])}")
     if needs_packages:
-        say("Use --image with a Docker image that has pytest and the packages of your project.")
+        say(
+            "Name your packages with --requirements requirements.txt, or use --image with a "
+            "Docker image that has pytest and the packages of your project."
+        )
 
 
 def _ask(reviewer, change: Change, box) -> tuple[reviewers.Review | None, str]:
@@ -442,10 +445,17 @@ def main(arguments: list[str] | None = None) -> int:
     try:
         if options.command == "review":
             image_typed = options.image is not None
+            if options.requirements is not None and options.no_sandbox:
+                raise ValueError("--requirements is for the sandbox, so not with --no-sandbox")
             _use_settings(options)
             models = _models(options)
             # An image that a repository names is not fetched from the internet by itself.
-            box = Process() if options.no_sandbox else Docker(options.image, pull=image_typed)
+            if options.no_sandbox:
+                box = Process()
+            elif options.requirements is not None:
+                box = Docker(requirements.image(options.requirements))
+            else:
+                box = Docker(options.image, pull=image_typed)
             base = options.base
             if base is None:
                 base = repo.default_base(options.repo)
@@ -495,6 +505,11 @@ def main(arguments: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("provenbugs: stopped", file=sys.stderr)
         return 130
+    except requirements.RequirementsError as error:
+        # What pip said, line by line.
+        print(*map(one_line, error.log), sep="\n", file=sys.stderr)
+        print(f"provenbugs: {error}", file=sys.stderr)
+        return 2
     except (OSError, ValueError, SandboxError) as error:
         print(f"provenbugs: {one_line(str(error))}", file=sys.stderr)
         return 2
@@ -521,7 +536,7 @@ def _use_settings(options) -> None:
             "of pyproject.toml"
         )
     for name in ("image", "base", "timeout"):
-        unused = name == "image" and options.no_sandbox
+        unused = name == "image" and (options.no_sandbox or options.requirements is not None)
         if getattr(options, name) is None and name in found and not unused:
             setattr(options, name, found[name])
             used[name] = found[name]
@@ -665,7 +680,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     # The way that proved most bugs in the benchmark, see results/REPORT.md.
     own.add_argument("--style", choices=reviewers.STYLES, default="steps", help="how to ask")
-    own.add_argument("--image", help="Docker image with your packages and pytest")
+    sandbox = own.add_mutually_exclusive_group()
+    sandbox.add_argument("--image", help="Docker image with your packages and pytest")
+    sandbox.add_argument(
+        "--requirements",
+        type=Path,
+        metavar="FILE",
+        help="install these packages in the sandbox, once for each version of the file",
+    )
     own.add_argument(
         "--format",
         choices=("text", "json", "github"),

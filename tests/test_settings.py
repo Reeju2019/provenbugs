@@ -23,7 +23,7 @@ def seen(monkeypatch):
         def __init__(self, image, *, pull=True):
             found.update(image=image, pull=pull)
 
-    def create(name, style, *, minutes):
+    def create(name, style, *, minutes, address):
         found.update(model=name, minutes=minutes)
 
     def review(folder, base, reviewer, box, show_all, save_tests, paths, *_):
