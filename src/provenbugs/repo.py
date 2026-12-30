@@ -16,6 +16,18 @@ MAX_FILE = 1_000_000
 MAX_ALL = 40_000_000
 
 
+class NotARepositoryError(ValueError):
+    """The folder is not part of a git repository."""
+
+
+def top(folder: Path) -> Path:
+    """Return the folder at the top of the repository."""
+    try:
+        return Path(_git(folder, "rev-parse", "--show-toplevel").strip())
+    except ValueError as error:
+        raise NotARepositoryError(str(error)) from error
+
+
 def default_base(folder: Path) -> str:
     """Return the branch to compare with if none is given."""
     refs = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"]

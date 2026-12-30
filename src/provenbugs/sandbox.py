@@ -127,7 +127,8 @@ def _run(
 class Docker:
     """A container without network, folders or rights, with little memory and time."""
 
-    def __init__(self, image: str = IMAGE):
+    def __init__(self, image: str = IMAGE, *, pull: bool = True):
+        """Get the image ready. Without `pull`, it must be on this computer already."""
         self.image = image
         if image == IMAGE:
             recipe = package_files("provenbugs").joinpath("Dockerfile").read_bytes()
@@ -138,6 +139,10 @@ class Docker:
             except FileNotFoundError as error:
                 raise SandboxError("Docker is not installed. Install and start Docker.") from error
             if done.returncode:
+                if not pull:
+                    raise SandboxError(
+                        f"The Docker image {image} is not on this computer. Build or pull it first."
+                    )
                 self._prepare(["pull", image])
 
     def _prepare(self, command: list[str], data: bytes = b"") -> None:

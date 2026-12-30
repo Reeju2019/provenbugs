@@ -146,6 +146,22 @@ provenbugs review ollama:qwen3.5:9b --sarif findings.sarif
 
 This step needs `permissions: security-events: write`. A pull request from a fork gets only a read token, so there the upload fails: use `--format github` for those, which needs no right at all.
 
+**Your settings.** What you type each time can stand in `pyproject.toml`, at the top of your repository. Then `provenbugs review` is enough, and `provenbugs review src/shop` still works.
+
+```toml
+[tool.provenbugs]
+model = "ollama:qwen3.5:9b"
+```
+
+| Setting | The same as |
+| --- | --- |
+| `model` | the model after `review`, such as `"ollama:qwen3.5:4b"` |
+| `image` | `--image` |
+| `base` | `--base` |
+| `timeout` | `--timeout`, a number of minutes |
+
+What you type wins, and `review` says which settings come from the file. The file can be written by a stranger, so it cannot turn off the sandbox, name a server or allow a cloud model, and an image that it names must be on your computer already.
+
 **On every pull request.** Copy [this workflow](examples/provenbugs-review.yml) to `.github/workflows/` in your repository. A small model reviews the changed files on a free computer of GitHub, and each proven finding shows up at its line in the pull request. It only reads your code, needs no key, and does not make the check red unless you ask it to. It costs nothing for a public repository; a private one uses the minutes of its plan, often several for each file.
 
 In a log of GitHub Actions, `review` turns off workflow commands around its text, so a line that a model wrote cannot act as one.

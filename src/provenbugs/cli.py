@@ -13,7 +13,7 @@ from threading import TIMEOUT_MAX
 from unicodedata import category
 from urllib.error import HTTPError
 
-from . import output, repo, reviewers
+from . import output, repo, reviewers, settings
 from .cache import Cache
 from .output import SAID, Report
 from .report import report
@@ -382,11 +382,14 @@ def main(arguments: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         if options.command == "review":
+            image_typed = options.image is not None
+            _use_settings(options)
             reviewer = reviewers.create(options.reviewer, options.style, minutes=options.timeout)
             if isinstance(reviewer, reviewers.Ollama):
                 _say_where_code_goes(reviewer, options.allow_cloud)
                 _use_cache(reviewer, options.repo, options.fresh)
-            box = Process() if options.no_sandbox else Docker(options.image)
+            # An image that a repository names is not fetched from the internet by itself.
+            box = Process() if options.no_sandbox else Docker(options.image, pull=image_typed)
             base = options.base
             if base is None:
                 base = repo.default_base(options.repo)
@@ -438,6 +441,40 @@ def main(arguments: list[str] | None = None) -> int:
     except (OSError, ValueError, SandboxError) as error:
         print(f"provenbugs: {one_line(str(error))}", file=sys.stderr)
         return 2
+
+
+def _use_settings(options) -> None:
+    """Add what pyproject.toml says to what was not typed, and say what was taken from it."""
+    try:
+        found = settings.load(repo.top(options.repo))
+    except repo.NotARepositoryError:
+        # The review says so itself.
+        found = {}
+    typed = options.reviewer
+    known = typed is not None and (typed.startswith("ollama:") or typed in reviewers.SIMPLE)
+    used = {}
+    if "model" in found and not known:
+        # The first word was not a reviewer, so it is one of the files.
+        if typed is not None:
+            options.paths = [Path(typed), *options.paths]
+        options.reviewer = used["model"] = found["model"]
+    if options.reviewer is None:
+        raise ValueError(
+            "name a model, such as ollama:qwen3.5:4b, or set model in [tool.provenbugs] "
+            "of pyproject.toml"
+        )
+    for name in ("image", "base", "timeout"):
+        unused = name == "image" and options.no_sandbox
+        if getattr(options, name) is None and name in found and not unused:
+            setattr(options, name, found[name])
+            used[name] = found[name]
+    if used:
+        said = ", ".join(f"{name} = {value}" for name, value in used.items())
+        print(f"provenbugs: from pyproject.toml: {one_line(said)}", file=sys.stderr)
+    if options.image is None:
+        options.image = IMAGE
+    if options.timeout is None:
+        options.timeout = reviewers.ANSWER_MINUTES
 
 
 def _say_where_code_goes(reviewer: reviewers.Ollama, allow_cloud: bool) -> None:
@@ -522,7 +559,11 @@ def _parser() -> argparse.ArgumentParser:
     page.add_argument("--output", type=Path, default=Path("site/index.html"))
 
     own = commands.add_parser("review", help="review the changes in your own repository")
-    own.add_argument("reviewer", help="ollama:<model>")
+    own.add_argument(
+        "reviewer",
+        nargs="?",
+        help="ollama:<model>; may be left out if pyproject.toml names one",
+    )
     own.add_argument(
         "paths",
         nargs="*",
@@ -539,7 +580,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     # The way that proved most bugs in the benchmark, see results/REPORT.md.
     own.add_argument("--style", choices=reviewers.STYLES, default="steps", help="how to ask")
-    own.add_argument("--image", default=IMAGE, help="Docker image with your packages and pytest")
+    own.add_argument("--image", help="Docker image with your packages and pytest")
     own.add_argument(
         "--format",
         choices=("text", "json", "github"),
@@ -559,9 +600,8 @@ def _parser() -> argparse.ArgumentParser:
     own.add_argument(
         "--timeout",
         type=_minutes,
-        default=reviewers.ANSWER_MINUTES,
         metavar="MINUTES",
-        help="longest wait for one answer of the model (default: %(default)s)",
+        help=f"longest wait for one answer of the model (default: {reviewers.ANSWER_MINUTES})",
     )
     return parser
 
