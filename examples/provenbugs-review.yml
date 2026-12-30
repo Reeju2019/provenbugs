@@ -54,11 +54,14 @@ jobs:
         env:
           BASE: ${{ github.base_ref }}
         run: |
-          status=0
           # Everything that decides is given here, so the repository cannot change it.
           # If your code needs packages, build an image with them and pytest, and name it.
+          set +e
           provenbugs review "ollama:$MODEL" --base "origin/$BASE" --image provenbugs-sandbox \
-            --timeout 20 --format github || status=$?
-          # 1: findings. 2: a file was not reviewed, or provenbugs could not run.
+            --timeout 20 --format github | tee "$RUNNER_TEMP/review.txt"
+          status=${PIPESTATUS[0]}
+          set -e
+          # Without this line provenbugs did not get to the end, and the check is red.
+          grep -q '^Files reviewed:' "$RUNNER_TEMP/review.txt"
+          # 1: findings. 2: a file was not reviewed.
           if [ "$FAIL_ON_FINDINGS" = true ]; then exit "$status"; fi
-          test "$status" -le 2
