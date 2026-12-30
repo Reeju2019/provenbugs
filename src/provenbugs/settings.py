@@ -22,9 +22,14 @@ def _minutes(value) -> bool:
     return type(value) in (int, float) and 0 < value * 60 <= TIMEOUT_MAX
 
 
+# One model or several, such as "ollama:a,ollama:b".
+_ONE = r"ollama:[^\s,-][^\s,]*"
+_MODELS = f"{_ONE}(,{_ONE})*"
+
+
 # The name of each setting, what it must be and how to check it.
 SETTINGS = {
-    "model": ('a model such as "ollama:qwen3.5:4b"', lambda v: _text(v, r"ollama:[^\s-]\S*")),
+    "model": ('a model such as "ollama:qwen3.5:4b"', lambda v: _text(v, _MODELS)),
     "image": (
         "the name of a Docker image",
         lambda v: _text(v, r"[A-Za-z0-9][A-Za-z0-9._/:@-]*"),

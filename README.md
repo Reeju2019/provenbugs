@@ -162,6 +162,8 @@ model = "ollama:qwen3.5:9b"
 
 What you type wins, and `review` says which settings come from the file. The file can be written by a stranger, so it cannot turn off the sandbox, name a server or allow a cloud model, and an image that it names must be on your computer already.
 
+**Two models.** Different models find different bugs. Name both with a comma: `provenbugs review ollama:granite4.2:8b,ollama:qwen3.5:9b`. All files are read with the first and then with the second, each finding says who found it, and a bug that both prove at the same line is shown once. Expect about twice the time and twice the false alarms: in the saved results, these two models together prove 27 of the 48 bugs against 23 for the better one, and raise a false alarm on 8 correct changes against 4. I chose this pair after I had seen the results, so with other code the gain may be smaller.
+
 **On every pull request.** Copy [this workflow](examples/provenbugs-review.yml) to `.github/workflows/` in your repository. A small model reviews the changed files on a free computer of GitHub, and each proven finding shows up at its line in the pull request. It only reads your code, needs no key, and does not make the check red unless you ask it to. It costs nothing for a public repository; a private one uses the minutes of its plan, often several for each file.
 
 In a log of GitHub Actions, `review` turns off workflow commands around its text, so a line that a model wrote cannot act as one.

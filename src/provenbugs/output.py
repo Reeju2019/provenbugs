@@ -35,6 +35,7 @@ class Report:
 
     # Each with file, line, problem, proof, outcome, detail, failed_before, sandbox_limit,
     # sandbox_hint. The line is None if the file does not have the one that the model named.
+    # With more than one model, "models" names those that found it.
     findings: list[dict] = field(default_factory=list)
     reviewed: int = 0
     hidden: int = 0
@@ -71,6 +72,8 @@ def _message(finding: dict) -> str:
         said = SAID[finding["outcome"]]
         lines.append(f"Its test {said}{f' ({reason})' if reason else ''}:")
         lines.append(finding["proof"].expandtabs(4).rstrip())
+    if "models" in finding:
+        lines.append(f"Found by {' and '.join(finding['models'])}.")
     if finding["failed_before"]:
         lines.append("This test also fails without your change.")
     if finding["sandbox_limit"]:

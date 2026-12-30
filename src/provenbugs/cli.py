@@ -51,7 +51,7 @@ def one_line(text: str) -> str:
 def review(
     folder: Path,
     base: str,
-    reviewer,
+    models: list,
     box,
     show_all: bool,
     save_tests: Path | None = None,
@@ -59,7 +59,7 @@ def review(
     form: str = "text",
     sarif: Path | None = None,
 ) -> int:
-    """Review the changes in a repository.
+    """Review the changes in a repository with each of the models.
 
     Return 0 if there is nothing to say, 1 if there are findings, and 2 if a file was not reviewed.
     With the form "text", each finding is printed as soon as it is known.
@@ -77,7 +77,7 @@ def review(
         say(f"No Python file has changed since {base}.")
     else:
         options = (show_all, save_tests, report, saved, say, note)
-        needs_packages = _look(changes, reviewer, box, *options)
+        needs_packages = _look(changes, models, box, *options)
         _say_summary(report, needs_packages, say)
     for path in saved:
         say(f"Saved test: {one_line(str(path))}")
@@ -99,8 +99,10 @@ def _print_annotation(finding: dict) -> None:
     print(output.annotation(finding, one_line), flush=True)
 
 
-def _look(changes, reviewer, box, show_all, save_tests, report, saved, say, note) -> bool:
-    """Review each change into the report. Return True if a package is missing in the sandbox."""
+def _look(changes, models, box, show_all, save_tests, report, saved, say, note) -> bool:
+    """Ask each model about each change. Return True if a package is missing in the sandbox."""
+    several = len(models) > 1
+    names = [getattr(model, "model", getattr(model, "name", "")) for model in models]
 
     def add(change: Change, finding: dict, outcome: str, detail: str, **more) -> None:
         if save_tests is not None:
@@ -117,94 +119,147 @@ def _look(changes, reviewer, box, show_all, save_tests, report, saved, say, note
     report.unchanged = [c.file for c in changes if c.same_code and not c.moved_from]
     changes = [change for change in changes if change.file not in report.unchanged]
     needs_packages = False
+    # Whether a file can be asked about, and the files that at least one model answered.
+    ready: dict[str, bool] = {}
+    answered: set[str] = set()
+
+    def look_first(change: Change) -> bool:
+        """Say what can be said without a model. Return True if a model is needed."""
+        nonlocal needs_packages
+        file = one_line(change.file)
+        # If the code does not even load, every test fails and none of them means anything.
+        loads = box.run(change, f"import {change.module}\nassert True")
+        if loads.outcome != "pass":
+            needs_packages |= _from_outside(change, loads)
+            finding = _breaks_import(change, loads, box)
+            if finding is None:
+                reason = f"cannot be imported in the sandbox ({loads.detail})"
+                report.leave_out(change.file, reason)
+                return False
+            add(change, finding, "import", loads.detail)
+            where = file if finding["line"] is None else f"{file}:{finding['line']}"
+            say(f"{where}: {one_line(finding['problem'])}")
+            if change.file in change.before_files:
+                say("  No model was asked: the file could be imported before the change.")
+            else:
+                say("  No model was asked: Python cannot read the new file.")
+            return False
+        if change.same_code:
+            report.only_moved.append(change.file)
+            return False
+        return True
+
+    turn, number = 0, 0
     try:
-        for number, change in enumerate(changes):  # noqa: B007
-            file = one_line(change.file)
-            # If the code does not even load, every test fails and none of them means anything.
-            loads = box.run(change, f"import {change.module}\nassert True")
-            if loads.outcome != "pass":
-                needs_packages |= _from_outside(change, loads)
-                finding = _breaks_import(change, loads, box)
-                if finding is None:
-                    reason = f"cannot be imported in the sandbox ({loads.detail})"
+        # All files with one model, then all with the next: loading a model takes long.
+        for turn, (reviewer, name) in enumerate(zip(models, names, strict=True)):  # noqa: B007
+            for number, change in enumerate(changes):  # noqa: B007
+                if change.file not in ready:
+                    ready[change.file] = look_first(change)
+                if not ready[change.file]:
+                    continue
+                file = one_line(change.file)
+                count = f"{number + 1} of {len(changes)}"
+                if several:
+                    count += f" with {one_line(name)}"
+                # GitHub Actions takes "##[" in any line of a log for a command.
+                progress = f"Reviewing {count}: {file.replace('##[', '## [')} ..."
+                print(progress, file=sys.stderr, flush=True)
+                answer, reason = _answer(reviewer, change, box)
+                if answer is None:
+                    reason = f"{name}: {reason}" if several else reason
                     report.leave_out(change.file, reason)
                     continue
-                add(change, finding, "import", loads.detail)
-                where = file if finding["line"] is None else f"{file}:{finding['line']}"
-                say(f"{where}: {one_line(finding['problem'])}")
-                if change.file in change.before_files:
-                    say("  No model was asked: the file could be imported before the change.")
-                else:
-                    say("  No model was asked: Python cannot read the new file.")
-                continue
-            if change.same_code:
-                report.only_moved.append(change.file)
-                continue
-            count = f"{number + 1} of {len(changes)}"
-            # GitHub Actions takes "##[" in any line of a log for a command.
-            progress = f"Reviewing {count}: {file.replace('##[', '## [')} ..."
-            print(progress, file=sys.stderr, flush=True)
-            cache = getattr(reviewer, "cache", None)
-            used = cache.used if cache else 0
-            answer, reason = _ask(reviewer, change, box)
-            if answer and answer.error:
-                # Nearly always: it went round in circles until it reached the limit for one answer.
-                reason = "the model did not finish its answer, try --style plain"
-                second = reviewer.plain() if hasattr(reviewer, "plain") else None
-                if second:
-                    note = "The model did not finish its answer."
-                    print(
-                        f"{note} Asking again with --style plain ...", file=sys.stderr, flush=True
+                if change.file not in answered:
+                    answered.add(change.file)
+                    report.reviewed += 1
+                for finding in _once(change, answer.findings):
+                    result = box.run(change, finding["proof"])
+                    if not result.failed and not show_all:
+                        report.hidden += 1
+                        continue
+                    if result.failed and result.limit and not show_all:
+                        report.hidden_for_sandbox += 1
+                        continue
+                    where = file if finding["line"] is None else f"{file}:{finding['line']}"
+                    if several and result.failed and not result.limit:
+                        same = _found_before(report.findings, change.file, finding, name)
+                        if same:
+                            same["models"].append(name)
+                            say(f"{where}: {one_line(name)} found this too.")
+                            continue
+                    # The model wrote this, and can copy terminal commands from the code.
+                    say(f"{where}: {one_line(finding['problem'])}")
+                    if several:
+                        say(f"  Found by {one_line(name)}.")
+                    old = hint = ""
+                    if result.failed and result.limit:
+                        say(f"  This does not count: {one_line(result.limit)}.")
+                    elif result.failed:
+                        old = _say_if_old(change, finding["proof"], box, result, say)
+                        hint = result.hint
+                        if hint:
+                            say(f"  The sandbox may be the reason: {one_line(hint)}.")
+                    reason = one_line(result.detail.partition("\n")[0])
+                    say(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
+                    proof = finding["proof"].expandtabs(4).splitlines()
+                    say("".join(f"    {one_line(line)}\n" for line in proof))
+                    add(
+                        change,
+                        finding,
+                        result.outcome,
+                        result.detail,
+                        failed_before=bool(old),
+                        sandbox_limit=result.limit if result.failed else "",
+                        sandbox_hint=hint,
+                        **({"models": [name]} if several else {}),
                     )
-                    answer, reason = _ask(second, change, box)
-                    if answer and answer.error:
-                        reason = "the model did not finish its answer, also not with --style plain"
-            if cache and cache.used > used:
-                again = "Used the answer that the model gave before. --fresh asks again."
-                print(again, file=sys.stderr, flush=True)
-            if answer is None or answer.error:
-                report.leave_out(change.file, reason)
-                continue
-            report.reviewed += 1
-            for finding in _once(change, answer.findings):
-                result = box.run(change, finding["proof"])
-                if not result.failed and not show_all:
-                    report.hidden += 1
-                    continue
-                if result.failed and result.limit and not show_all:
-                    report.hidden_for_sandbox += 1
-                    continue
-                where = file if finding["line"] is None else f"{file}:{finding['line']}"
-                # The model wrote this, and can copy terminal commands from the code it reviews.
-                say(f"{where}: {one_line(finding['problem'])}")
-                old = hint = ""
-                if result.failed and result.limit:
-                    say(f"  This does not count: {one_line(result.limit)}.")
-                elif result.failed:
-                    old = _say_if_old(change, finding["proof"], box, result, say)
-                    hint = result.hint
-                    if hint:
-                        say(f"  The sandbox may be the reason: {one_line(hint)}.")
-                reason = one_line(result.detail.partition("\n")[0])
-                say(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
-                proof = finding["proof"].expandtabs(4).splitlines()
-                say("".join(f"    {one_line(line)}\n" for line in proof))
-                add(
-                    change,
-                    finding,
-                    result.outcome,
-                    result.detail,
-                    failed_before=bool(old),
-                    sandbox_limit=result.limit if result.failed else "",
-                    sandbox_hint=hint,
-                )
     except KeyboardInterrupt:
         # Standard output may be for a program, so it gets nothing that is not in its format.
         stream = sys.stdout if say is print else sys.stderr
-        for change in changes[number:]:
-            print(f"Not reviewed: {one_line(change.file)}", file=stream)
+        for later in range(turn, len(models)):
+            by = f" by {one_line(names[later])}" if several else ""
+            for change in changes[number if later == turn else 0 :]:
+                print(f"Not reviewed{by}: {one_line(change.file)}", file=stream)
         raise
     return needs_packages
+
+
+def _answer(reviewer, change: Change, box) -> tuple[reviewers.Review | None, str]:
+    """Ask a model about one file, a second time in plain if it does not finish.
+
+    Return its answer, or None and why there is none.
+    """
+    cache = getattr(reviewer, "cache", None)
+    used = cache.used if cache else 0
+    answer, reason = _ask(reviewer, change, box)
+    if answer and answer.error:
+        # Nearly always: it went round in circles until it reached the limit for one answer.
+        reason = "the model did not finish its answer, try --style plain"
+        second = reviewer.plain() if hasattr(reviewer, "plain") else None
+        if second:
+            said = "The model did not finish its answer. Asking again with --style plain ..."
+            print(said, file=sys.stderr, flush=True)
+            answer, reason = _ask(second, change, box)
+            if answer and answer.error:
+                reason = "the model did not finish its answer, also not with --style plain"
+    if cache and cache.used > used:
+        again = "Used the answer that the model gave before. --fresh asks again."
+        print(again, file=sys.stderr, flush=True)
+    if answer is None or answer.error:
+        return None, reason
+    return answer, ""
+
+
+def _found_before(findings: list[dict], file: str, finding: dict, name: str) -> dict | None:
+    """Return the proven finding of another model for the same line or with the same test."""
+    for other in findings:
+        if other["file"] != file or name in other.get("models", [name]) or not output.proves(other):
+            continue
+        same_line = finding["line"] is not None and other["line"] == finding["line"]
+        if same_line or _same_test(other["proof"]) == _same_test(finding["proof"]):
+            return other
+    return None
 
 
 def _say_summary(report: Report, needs_packages: bool, say) -> None:
@@ -299,6 +354,10 @@ def _breaks_import(change: Change, loads: Result, box) -> dict | None:
     return {"line": line, "problem": problem, "proof": test}
 
 
+def _same_test(test: str) -> str:
+    return "\n".join(line.rstrip() for line in test.split("\n")).rstrip()
+
+
 def _once(change: Change, findings: list[dict]) -> list[dict]:
     """Return each test once, and no line number that the file does not have.
 
@@ -307,7 +366,7 @@ def _once(change: Change, findings: list[dict]) -> list[dict]:
     lines = change.after.removesuffix("\n").count("\n") + 1
     found, seen = [], set()
     for finding in findings:
-        test = "\n".join(line.rstrip() for line in finding["proof"].split("\n")).rstrip()
+        test = _same_test(finding["proof"])
         # Without a test, two findings have nothing that shows they are the same.
         if test and test in seen:
             continue
@@ -384,16 +443,13 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == "review":
             image_typed = options.image is not None
             _use_settings(options)
-            reviewer = reviewers.create(options.reviewer, options.style, minutes=options.timeout)
-            if isinstance(reviewer, reviewers.Ollama):
-                _say_where_code_goes(reviewer, options.allow_cloud)
-                _use_cache(reviewer, options.repo, options.fresh)
+            models = _models(options)
             # An image that a repository names is not fetched from the internet by itself.
             box = Process() if options.no_sandbox else Docker(options.image, pull=image_typed)
             base = options.base
             if base is None:
                 base = repo.default_base(options.repo)
-            arguments = (options.repo, base, reviewer, box, options.all, options.save_tests)
+            arguments = (options.repo, base, models, box, options.all, options.save_tests)
             arguments += (options.paths, options.format, options.sarif)
             if options.format != "text" or os.environ.get("GITHUB_ACTIONS") != "true":
                 return review(*arguments)
@@ -477,16 +533,29 @@ def _use_settings(options) -> None:
         options.timeout = reviewers.ANSWER_MINUTES
 
 
-def _say_where_code_goes(reviewer: reviewers.Ollama, allow_cloud: bool) -> None:
-    """Stop before code goes to a cloud model, and name another computer that gets it."""
-    if not allow_cloud and reviewer.cloud():
-        raise ValueError(
-            f"{reviewer.model} runs on the servers of Ollama, so your code would leave this "
-            "computer. Add --allow-cloud if that is fine."
-        )
-    if not reviewers.is_this_computer(reviewer.address):
-        address = one_line(reviewers.shown_address(reviewer.address))
+def _models(options) -> list:
+    """Return the models that review was asked for, each ready for its first question."""
+    names = options.reviewer.split(",")
+    if len(set(names)) < len(names):
+        raise ValueError("name each model once")
+    models = [reviewers.create(name, options.style, minutes=options.timeout) for name in names]
+    served = [model for model in models if isinstance(model, reviewers.Ollama)]
+    # Stop before code goes to a cloud model, and name another computer that gets it.
+    for model in served:
+        if not options.allow_cloud and model.cloud():
+            raise ValueError(
+                f"{model.model} runs on the servers of Ollama, so your code would leave this "
+                "computer. Add --allow-cloud if that is fine."
+            )
+    if served and not reviewers.is_this_computer(served[0].address):
+        address = one_line(reviewers.shown_address(served[0].address))
         print(f"provenbugs: your code is sent to {address}", file=sys.stderr)
+    for model in served:
+        # Say so now, not after an hour with the first model.
+        if len(served) > 1 and not model.available():
+            raise ValueError(model.missing())
+        _use_cache(model, options.repo, options.fresh)
+    return models
 
 
 def _use_cache(reviewer: reviewers.Ollama, folder: Path, fresh: bool) -> None:
@@ -562,7 +631,7 @@ def _parser() -> argparse.ArgumentParser:
     own.add_argument(
         "reviewer",
         nargs="?",
-        help="ollama:<model>; may be left out if pyproject.toml names one",
+        help="ollama:<model>, or several with commas; may be left out if pyproject.toml names it",
     )
     own.add_argument(
         "paths",

@@ -271,6 +271,12 @@ class Ollama:
         entry = self._entry()
         return str(entry.get("remote_host") or entry.get("remote_model") or "")
 
+    def available(self) -> bool:
+        return bool(self._entry())
+
+    def missing(self) -> str:
+        return f"Ollama model {self.model!r} is not available. Run: ollama pull {self.model}"
+
     def plain(self):
         """Return the same model asked in the style plain, or None if it is asked so already."""
         if self.style == "plain":
@@ -336,9 +342,7 @@ class Ollama:
             raise BadReplyError("invalid JSON from Ollama") from error
         except urllib.error.HTTPError as error:
             if path == "/api/chat" and error.code == 404:
-                raise ValueError(
-                    f"Ollama model {self.model!r} is not available. Run: ollama pull {self.model}"
-                ) from error
+                raise ValueError(self.missing()) from error
             raise
         except urllib.error.URLError as error:
             raise ValueError(
