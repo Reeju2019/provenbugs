@@ -17,6 +17,7 @@ from http.client import IncompleteRead
 from importlib.util import find_spec
 from pathlib import Path
 
+from .cache import Cache
 from .tasks import Change
 
 MAX_FINDINGS = 3
@@ -170,6 +171,14 @@ def parse(text: str) -> list[dict]:
         raise ValueError(f"unusable answer: {error!r}") from error
 
 
+def _is_usable(answer: str) -> bool:
+    try:
+        parse(answer)
+    except ValueError:
+        return False
+    return True
+
+
 def _clean(text: str) -> str:
     # Half of an emoji can be written in JSON, but not in a file.
     return text.encode("utf-8", "replace").decode()
@@ -251,6 +260,8 @@ class Ollama:
         self.style = style
         self.address = _ollama_address() if address is None else address
         self.minutes = minutes
+        # Answers from before, or None to ask every time, as a benchmark must.
+        self.cache: Cache | None = None
 
     def cloud(self) -> str:
         """Return where this model really runs if Ollama only passes the question on, else ""."""
@@ -355,6 +366,13 @@ class Ollama:
                 "num_predict": MAX_TOKENS,
             },
         }
+        # Without the build, the same name may stand for another model tomorrow.
+        cache = self.cache if review.build else None
+        if cache:
+            kept = cache.get(review.build, body)
+            if kept is not None:
+                review.answers.append(kept)
+                return kept
         start = time.monotonic()
         try:
             reply = self._request("/api/chat", timeout=self.minutes * 60, body=body)
@@ -368,6 +386,9 @@ class Ollama:
         review.tokens_in += reply.get("prompt_eval_count", 0)
         review.tokens_out += reply.get("eval_count", 0)
         review.answers.append(message["content"])
+        # An answer that was cut off, or that cannot be read, is asked for again.
+        if cache and reply.get("done_reason") != "length" and _is_usable(message["content"]):
+            cache.put(review.build, body, message["content"])
         return review.answers[-1]
 
 

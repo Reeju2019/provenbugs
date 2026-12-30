@@ -14,6 +14,7 @@ from unicodedata import category
 from urllib.error import HTTPError
 
 from . import output, repo, reviewers
+from .cache import Cache
 from .output import SAID, Report
 from .report import report
 from .runs import current, read, run
@@ -143,6 +144,8 @@ def _look(changes, reviewer, box, show_all, save_tests, report, saved, say, note
             # GitHub Actions takes "##[" in any line of a log for a command.
             progress = f"Reviewing {count}: {file.replace('##[', '## [')} ..."
             print(progress, file=sys.stderr, flush=True)
+            cache = getattr(reviewer, "cache", None)
+            used = cache.used if cache else 0
             answer, reason = _ask(reviewer, change, box)
             if answer and answer.error:
                 # Nearly always: it went round in circles until it reached the limit for one answer.
@@ -156,6 +159,9 @@ def _look(changes, reviewer, box, show_all, save_tests, report, saved, say, note
                     answer, reason = _ask(second, change, box)
                     if answer and answer.error:
                         reason = "the model did not finish its answer, also not with --style plain"
+            if cache and cache.used > used:
+                again = "Used the answer that the model gave before. --fresh asks again."
+                print(again, file=sys.stderr, flush=True)
             if answer is None or answer.error:
                 report.leave_out(change.file, reason)
                 continue
@@ -379,6 +385,7 @@ def main(arguments: list[str] | None = None) -> int:
             reviewer = reviewers.create(options.reviewer, options.style, minutes=options.timeout)
             if isinstance(reviewer, reviewers.Ollama):
                 _say_where_code_goes(reviewer, options.allow_cloud)
+                _use_cache(reviewer, options.repo, options.fresh)
             box = Process() if options.no_sandbox else Docker(options.image)
             base = options.base
             if base is None:
@@ -443,6 +450,20 @@ def _say_where_code_goes(reviewer: reviewers.Ollama, allow_cloud: bool) -> None:
     if not reviewers.is_this_computer(reviewer.address):
         address = one_line(reviewers.shown_address(reviewer.address))
         print(f"provenbugs: your code is sent to {address}", file=sys.stderr)
+
+
+def _use_cache(reviewer: reviewers.Ollama, folder: Path, fresh: bool) -> None:
+    """Keep the answers in the folder of git, so that they never land in a commit."""
+    # What runs behind a cloud model can change while its name and build stay.
+    if reviewer.cloud():
+        return
+    try:
+        place = repo.git_path(folder, "provenbugs")
+    except ValueError:
+        # No repository: the review says so itself.
+        return
+    reviewer.cache = Cache(place, fresh)
+    reviewer.cache.forget_old()
 
 
 def _part(text: str) -> tuple[int, int]:
@@ -526,6 +547,9 @@ def _parser() -> argparse.ArgumentParser:
         help="how to print: text, one JSON document, or annotations for GitHub Actions",
     )
     own.add_argument("--sarif", type=Path, metavar="FILE", help="also write the findings as SARIF")
+    own.add_argument(
+        "--fresh", action="store_true", help="ask the model again, also about what did not change"
+    )
     own.add_argument("--all", action="store_true", help="also show findings without a failing test")
     own.add_argument(
         "--allow-cloud",

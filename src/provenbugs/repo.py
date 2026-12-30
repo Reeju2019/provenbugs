@@ -190,6 +190,11 @@ def _text(data: bytes) -> str:
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
+def git_path(folder: Path, name: str) -> Path:
+    """Return where git keeps a file of this name for the repository."""
+    return folder / _git(folder, "rev-parse", "--git-path", name).removesuffix("\n")
+
+
 def _names(folder: Path, command: str, *arguments: str) -> list[str]:
     return [name for name in _git(folder, command, "-z", *arguments).split("\0") if name]
 
