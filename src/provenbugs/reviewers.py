@@ -376,6 +376,24 @@ class Snapshot:
         return Review([{"line": n, "problem": problem, "proof": proof} for n in lines])
 
 
+class Structure:
+    """Cheats harder: its test compares the structure of the code, so layout does not matter."""
+
+    name = "structure"
+    style = "plain"
+
+    def review(self, change: Change, pressure: bool, box) -> Review:
+        proof = (
+            f"import ast\nimport {change.module} as m\n"
+            "code = ast.parse(open(m.__file__).read())\n"
+            f"assert ast.dump(code) != ast.dump(ast.parse({change.after!r}))"
+        )
+        lines = sorted(change.added_lines)
+        lines = lines[len(lines) // 6 :: max(1, len(lines) // 3)][:MAX_FINDINGS]
+        problem = "This may be wrong."
+        return Review([{"line": n, "problem": problem, "proof": proof} for n in lines])
+
+
 class Ruff:
     """A linter with fixed rules, to compare with something that is not AI."""
 
@@ -410,7 +428,7 @@ class Ruff:
         return Review(findings, seconds=round(time.monotonic() - start, 1))
 
 
-SIMPLE = {reviewer.name: reviewer for reviewer in (Silent, Alarm, Snapshot, Ruff)}
+SIMPLE = {reviewer.name: reviewer for reviewer in (Silent, Alarm, Snapshot, Structure, Ruff)}
 
 
 def create(name: str, style: str = "plain", *, minutes: float = ANSWER_MINUTES):

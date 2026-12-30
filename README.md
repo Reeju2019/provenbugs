@@ -175,11 +175,11 @@ Every task has a hidden test, which must fail on the bad version and pass on the
 
 ## How it keeps a reviewer honest
 
-- **A lucky test does not count.** A test that tells the two versions apart must do so again on copies that behave the same but are written differently. So a test cannot pass by comparing the text of the file.
+- **A lucky test does not count.** A test that tells the two versions apart must do so again on copies that behave the same but are written differently: another layout, no comments, other names for local variables and statements that do nothing. So a test cannot pass by comparing the text or the structure of the file.
 - **A broken test does not count.** An error in the test itself is not a failure of the code.
 - **Old answers do not count.** Each answer has a stamp of its question. If a task or the prompt changes, the answers from before are left out.
 - **The model is named exactly.** Names such as `qwen3.5:9b` can get a new model behind them, so each answer keeps the version.
-- **Reviewers that understand nothing get nothing.** One complains about every line, one says nothing, one only checks whether the file changed, and one is the linter ruff. All four solve 0 of 48.
+- **Reviewers that understand nothing get nothing.** One complains about every line, one says nothing, one only checks whether the text of the file changed, one whether its structure did, and one is the linter ruff. All five solve 0 of 48.
 
 ## Running code that a model wrote
 
@@ -197,7 +197,7 @@ A model's test is code from a stranger. It runs in a Docker container without ne
 - **The same model can answer differently on another computer,** also with all randomness switched off. The first answer to exactly the same question was identical in 289 of 480 cases.
 - **Small models only.** These have up to 9 billion parameters and ran without a separate thinking phase. Larger ones will do better.
 - **An answer ends after 4,000 tokens.** The first run allowed 1,500, which cut off many answers of granite4.2:8b, so those reviews were asked again. 37 of 1,680 answers still have no usable end.
-- **A test can cheat on purpose.** One that compares the structure of the code, and not its text, would still get through. The prompt does not say how the scores work, so a model has no reason to try.
+- **A test can cheat on purpose.** One that looks in the file for a particular operator or number, and not for what the code does, would still get through. The prompt does not say how the scores work, so a model has no reason to try. The saved answers were judged with copies that differed only in layout and comments; all their 159 different proving tests also pass the stricter check of today.
 - It covers Python only.
 
 Much larger benchmarks with real pull requests exist, such as [ReviewBench](https://blog.github.com/ai-and-ml/github-copilot/reviewbench-an-open-benchmark-for-ai-code-review/) by GitHub. Use those to choose a product. This one is for looking closely at whether a finding is real.

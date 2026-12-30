@@ -9,13 +9,13 @@ from importlib import metadata
 from pathlib import Path
 
 import pytest
-from helpers import TASKS, finding, record
+from helpers import TASKS, finding, project, record
 from test_repo import git  # noqa: F401
 
 from provenbugs import cli, reviewers, sandbox
-from provenbugs.runs import read, stamp
+from provenbugs.runs import judge, read, rewritten, stamp
 from provenbugs.sandbox import Process
-from provenbugs.score import Rate, pairs, score
+from provenbugs.score import Rate, pairs, proven, score
 from provenbugs.site import site
 from provenbugs.tasks import Change
 
@@ -561,3 +561,43 @@ def test_ctrl_c_during_a_review_names_the_files_left(monkeypatch, tmp_path, caps
 
     assert cli.main(args) == 130
     assert "Not reviewed: a.py\nNot reviewed: b.py\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("reviewer", [reviewers.Snapshot(), reviewers.Structure()])
+def test_a_test_that_knows_only_how_the_code_looks_proves_nothing(reviewer):
+    box = Process()
+    for task in TASKS:
+        findings = reviewer.review(task.change("bad"), False, box).findings
+        results = judge(task, findings[0]["proof"], box)
+        # It tells the two versions apart, and only the copies show that it knows nothing.
+        assert (results["bad"].outcome, results["good"].outcome) == ("assert", "pass")
+        assert not any(proven(task, finding | {"tests": results}) for finding in findings)
+
+
+@pytest.mark.parametrize("task", TASKS, ids=lambda task: task.id)
+def test_the_rewritten_copies_behave_like_the_code(task):
+    box = Process()
+    for version in ("good", "bad"):
+        change = task.change(version)
+        copy = rewritten(change)
+        assert copy.files[task.file] != change.files[task.file]
+        expected = box.run(change, task.hidden_test).outcome
+        assert box.run(copy, task.hidden_test).outcome == expected, copy.files[task.file].decode()
+
+
+def test_the_copies_keep_the_names_that_others_see():
+    code = (
+        "count = 0\n\n\ndef total(items, *more, start=0):\n"
+        '    """Add up."""\n    global count\n    count = 1\n'
+        "    result, seen = start, []\n    for item in items:\n        result += item\n"
+        "    def add():\n        return seen\n"
+        "    try:\n        import math as maths\n    except ImportError as error:\n"
+        "        raise error\n"
+        "    return result + maths.floor(0.5) + len([item for item in more]) + len(add())\n"
+    )
+    text = rewritten(project({"a.py": code})).files["a.py"].decode()
+    assert "result_" in text and "items" in text and "start=0" in text
+    for kept in ("seen", "item", "count", "maths", "error", "more"):
+        assert f"{kept}_" not in text
+    change = project({"a.py": text})
+    assert Process().run(change, "from a import total\nassert total([1, 2], 3) == 4")[0] == "pass"
