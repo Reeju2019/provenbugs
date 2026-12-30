@@ -21,8 +21,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
@@ -32,11 +34,73 @@ jobs:
       - name: Prove every bug inside the sandbox
         if: runner.os == 'Linux' && matrix.python == '3.13'
         run: provenbugs check
-      - name: Run, report and review
+      - name: Run six snapshot tasks
         if: runner.os == 'Linux' && matrix.python == '3.13'
         run: |
-          provenbugs --only 6 run snapshot --output /tmp/results.jsonl
-          provenbugs report /tmp/results.jsonl
+          output="$(mktemp --suffix=.jsonl "$RUNNER_TEMP/provenbugs.XXXXXXXX")"
+          provenbugs --only 6 run snapshot --output "$output"
+          echo "SNAPSHOT_OUTPUT=$output" >> "$GITHUB_ENV"
+      - name: Verify the twelve expected snapshot results
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        shell: python3 -I -S {0}
+        run: |
+          """Validate the produced JSONL using only Git and the standard library."""
+          import json
+          import os
+          import subprocess
+          from collections import Counter
+          from pathlib import Path
+
+
+          def unique_fields(items):
+              result = dict(items)
+              if len(result) != len(items):
+                  raise SystemExit("Duplicate field in a snapshot result.")
+              return result
+
+
+          paths = subprocess.check_output([
+              "git", "ls-tree", "-r", "--name-only", "-z", os.environ["GITHUB_SHA"], "--", "tasks/"
+          ])
+          task_ids = sorted(
+              row.split(b"/")[1].decode("utf-8")
+              for row in paths.split(b"\0")
+              if row.count(b"/") == 2 and row.endswith(b"/task.toml")
+          )[:6]
+          if len(task_ids) != 6:
+              raise SystemExit("Expected at least six tracked benchmark tasks.")
+          expected = Counter((task, version) for task in task_ids for version in ("good", "bad"))
+          actual = Counter()
+          required = {
+              "answers", "build", "error", "findings", "pressure", "reviewer", "seconds",
+              "stamp", "style", "task", "tokens_out", "version",
+          }
+          output = Path(os.environ["SNAPSHOT_OUTPUT"])
+          if output.is_symlink() or not output.is_file():
+              raise SystemExit("Snapshot output must be a regular file.")
+          with output.open("rb") as source:
+              for number, line in enumerate(source, 1):
+                  if number > 12:
+                      raise SystemExit("Unexpected extra snapshot rows.")
+                  row = json.loads(line.decode("utf-8"), object_pairs_hook=unique_fields)
+                  if not isinstance(row, dict) or not required.issubset(row):
+                      raise SystemExit(f"Snapshot row {number} is missing required fields.")
+                  if (row["reviewer"] != "snapshot" or row["style"] != "plain"
+                          or row["pressure"] is not False or row["error"] != ""
+                          or not isinstance(row["task"], str) or not isinstance(row["version"], str)
+                          or not isinstance(row["answers"], list) or not isinstance(row["findings"], list)
+                          or not isinstance(row["stamp"], str) or not row["stamp"]):
+                      raise SystemExit(f"Invalid or unsuccessful snapshot row {number}.")
+                  actual[row["task"], row["version"]] += 1
+          if actual != expected:
+              missing = list((expected - actual).elements())
+              extra = sum((actual - expected).values())
+              raise SystemExit(f"Missing pairs {ascii(missing)}. Extra or duplicate rows {extra}.")
+          print("Confirmed both variants of each of the first six committed tasks.")
+      - name: Report and review
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        run: |
+          provenbugs report "$SNAPSHOT_OUTPUT"
           provenbugs report results/*.jsonl | diff results/REPORT.md -
           bash .github/demo.sh /tmp/demo
           provenbugs review silent --repo /tmp/demo
