@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from importlib.metadata import version
@@ -94,6 +95,15 @@ def review(
             except reviewers.AnswerTimeoutError:
                 reason = "the model took longer than the time limit, try a longer --timeout"
                 left_out.append(f"{change.file}: {reason}")
+                continue
+            except Exception as error:
+                print(
+                    "Please report this unexpected crash: "
+                    "https://github.com/Reeju2019/provenbugs/issues",
+                    file=sys.stderr,
+                )
+                traceback.print_exc()
+                left_out.append(f"{change.file}: review crashed ({one_line(str(error))})")
                 continue
             if answer.error:
                 # Nearly always: it went round in circles until it reached the limit for one answer.

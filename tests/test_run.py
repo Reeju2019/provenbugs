@@ -240,6 +240,119 @@ def test_a_bad_reply_leaves_out_only_that_file(
     assert "Files reviewed: 1. Findings: 0." in text
 
 
+@pytest.mark.parametrize(
+    ("failure", "exception"),
+    [
+        ("null_token_count", "TypeError"),
+        ("bad_status_line", "BadStatusLine"),
+        ("deep_json", "RecursionError"),
+    ],
+)
+def test_an_unexpected_ollama_crash_leaves_out_only_that_file(
+    ollama,
+    git,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    capsys,
+    failure,
+    exception,
+):
+    git("commit", "--allow-empty", "-qm", "Start")
+    for name in ("a.py", "b.py"):
+        (tmp_path / name).write_text("x = 1\n")
+
+    def answer(self):
+        question = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if "The file a.py" not in question:
+            self.answer({"message": {"content": '{"findings": []}'}})
+            return
+        if failure == "null_token_count":
+            self.answer(
+                {
+                    "message": {"content": '{"findings": []}'},
+                    "prompt_eval_count": None,
+                }
+            )
+        elif failure == "bad_status_line":
+            self.connection.sendall(b"hello there\r\n\r\n")
+        else:
+            body = (
+                b'{"message":{"content":"{\\"findings\\": []}"},"nested":'
+                + b"[" * 200_000
+                + b"0"
+                + b"]" * 200_000
+                + b"}"
+            )
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    monkeypatch.setattr(Model, "do_POST", answer)
+    status = cli.main(["--no-sandbox", "review", "ollama:pretend", "--repo", str(tmp_path)])
+    captured = capsys.readouterr()
+
+    assert status == 2
+    assert "Not reviewed: a.py: review crashed" in captured.out
+    assert "Files reviewed: 1. Findings: 0." in captured.out
+    assert "Please report this unexpected crash:" in captured.err
+    assert "Traceback (most recent call last)" in captured.err
+    assert exception in captured.err
+
+
+def test_findings_are_preserved_when_a_later_file_crashes(
+    ollama,
+    git,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    capsys,
+):
+    git("commit", "--allow-empty", "-qm", "Start")
+    for name in ("a.py", "b.py"):
+        (tmp_path / name).write_text("x = 1\n")
+
+    def answer(self):
+        question = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if "The file a.py" in question:
+            self.answer(
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "findings": [
+                                    {
+                                        "line": 1,
+                                        "problem": "Example finding",
+                                        "proof": "assert False",
+                                    }
+                                ]
+                            }
+                        )
+                    },
+                    "prompt_eval_count": 1,
+                    "eval_count": 1,
+                }
+            )
+        else:
+            self.answer(
+                {
+                    "message": {"content": '{"findings": []}'},
+                    "prompt_eval_count": None,
+                }
+            )
+
+    monkeypatch.setattr(Model, "do_POST", answer)
+    status = cli.main(["--no-sandbox", "review", "ollama:pretend", "--repo", str(tmp_path)])
+    captured = capsys.readouterr()
+
+    assert status == 2
+    assert "a.py:1: Example finding" in captured.out
+    assert "Files reviewed: 1. Findings: 1." in captured.out
+    assert "Not reviewed: b.py: review crashed" in captured.out
+    assert "Please report this unexpected crash:" in captured.err
+    assert "Traceback (most recent call last)" in captured.err
+
+
 @pytest.mark.parametrize("minutes", ["0", "-1", "nan", "inf", "1e300", "soon"])
 def test_the_timeout_must_be_a_usable_number(minutes, capsys):
     with pytest.raises(SystemExit):
