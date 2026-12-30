@@ -1,6 +1,7 @@
 """Measure how well AI models review code, or let one review your own changes."""
 
 import argparse
+import ast
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -70,6 +71,9 @@ def review(
         return 0
     shown = hidden = reviewed = 0
     saved = []
+    # An answer takes minutes, and there is nothing to find where the code stays the same.
+    unchanged = [change.file for change in changes if _same_code(change)]
+    changes = [change for change in changes if change.file not in unchanged]
     try:
         for number, change in enumerate(changes):  # noqa: B007
             # If the code does not even load, every test fails and none of them means anything.
@@ -126,6 +130,9 @@ def review(
         print("A failing test can also expect the wrong thing. Read it before you change the code.")
     print(f"Files reviewed: {reviewed}. Findings: {shown}.", end="")
     print(f" Hidden, because their own test does not fail: {hidden}." if hidden else "")
+    if unchanged:
+        names = ", ".join(map(one_line, unchanged))
+        print(f"Not asked, because only comments or formatting changed: {names}")
     for reason in left_out:
         print(f"Not reviewed: {one_line(reason)}")
     if any("imported" in reason for reason in left_out):
@@ -133,6 +140,18 @@ def review(
     for path in saved:
         print(f"Saved test: {one_line(str(path))}")
     return 2 if left_out else 1 if shown else 0
+
+
+def _same_code(change: Change) -> bool:
+    """Return True if only comments, layout, line endings or the file mode changed."""
+    if not change.before:
+        return False
+    try:
+        old, new = (ast.dump(ast.parse(text)) for text in (change.before, change.after))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        # Python cannot read one of them, so let the model look.
+        return False
+    return old == new
 
 
 def _once(change: Change, findings: list[dict]) -> list[dict]:

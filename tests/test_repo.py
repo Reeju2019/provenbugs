@@ -388,13 +388,13 @@ CALL = "from maths import half\nassert half(5) == 2.5"
         # It brings it in through another file, which was changed or removed.
         (
             {"maths.py": "from n import TWO\n", "n.py": "TWO = 2\n"},
-            {"maths.py": "from n import TWO  # same\n", "n.py": "TWO = 3\n"},
+            {"maths.py": "from n import TWO\nNEW = 1\n", "n.py": "TWO = 3\n"},
             "from maths import TWO\nassert TWO == 2",
             None,
         ),
         (
             {"maths.py": "import os\nOLD = os.path.exists('old.txt')\n", "old.txt": "x"},
-            {"maths.py": "import os\nOLD = os.path.exists('old.txt')  # same\n", "old.txt": None},
+            {"maths.py": "import os\nOLD = os.path.exists('old.txt')\nNEW = 1\n", "old.txt": None},
             "from maths import OLD\nassert OLD",
             None,
         ),
@@ -735,3 +735,44 @@ def test_a_repeated_test_and_a_made_up_line(folder, git, monkeypatch, capsys):
     text = capsys.readouterr().out
     assert "src/maths/half.py: No test." in text and "src/maths/half.py: No test either." in text
     assert "Findings: 3." in text
+
+
+@pytest.mark.parametrize(
+    ("after", "asked"),
+    [
+        (OLD.replace("\n", "\r\n"), False),
+        ("# Halve.\ndef half( n ):\n\n    return n/2  # exactly\n", False),
+        (None, False),
+        ('def half(n):\n    """Halve."""\n    return n / 2\n', True),
+        ("# Halve.\n" + OLD.replace("/ 2", "/ 4"), True),
+        # Python cannot read it, so nothing says that the code is the same.
+        (OLD + "(\n", True),
+    ],
+)
+def test_only_a_change_of_the_code_is_asked(tmp_path, git, monkeypatch, capsys, after, asked):
+    write(tmp_path, {"half.py": OLD})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    if after is None:
+        # Only the permission of the file changes. Windows keeps it in the index alone.
+        git("switch", "-qc", "topic")
+        (tmp_path / "half.py").chmod(0o755)
+        git("update-index", "--chmod=+x", "half.py")
+        git("commit", "-qm", "Make it executable")
+    else:
+        write(tmp_path, {"half.py": after})
+    seen = []
+
+    class Reviewer:
+        def review(self, change, pressure, box):
+            seen.append(change.file)
+            return reviewers.Review()
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Reviewer())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    status = cli.main(command)
+    text = capsys.readouterr().out
+    note = "Not asked, because only comments or formatting changed: half.py"
+    assert (note in text) != asked
+    if not asked:
+        assert seen == [] and status == 0
