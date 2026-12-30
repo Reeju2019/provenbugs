@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      review: ${{ steps.diff.outputs.review }}
+      tree: ${{ steps.diff.outputs.tree }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         with:
@@ -90,11 +90,14 @@ jobs:
               except urllib.error.HTTPError as error:
                   if error.code != 404:
                       raise
-                  print(f"Missing {path} on the base repository's review-scopes branch.")
+                  print("No explicit scope file. Preparing the automatic report.")
                   return ""
               if data["type"] != "file" or data["encoding"] != "base64" or data["path"] != path:
                   raise SystemExit("Expected a regular scope file on review-scopes.")
-              return base64.b64decode(data["content"]).decode("utf-8")
+              value = base64.b64decode(data["content"]).decode("utf-8")
+              if not value.strip():
+                  raise SystemExit("The explicit scope file is empty. Review it before retrying.")
+              return value
 
 
           def read_scope(value):
@@ -232,29 +235,29 @@ jobs:
                   f"    Proposed tree      {proposed}",
                   "",
               ]
+              # A generated report is a proposal. Only the environment reviewer can accept it.
               blocked = False
-              if expected is not None:
+              if not changed:
+                  lines += ["BLOCKED - no changes to review.", ""]
+                  blocked = True
+              if scope:
                   if expected != proposed:
-                      lines += ["BLOCKED - the proposed tree differs from your reviewed snapshot.", ""]
+                      lines += ["BLOCKED - update the explicit TREE after reviewing this snapshot.", ""]
                       blocked = True
-                  else:
-                      lines += ["The proposed tree matches your reviewed snapshot.", ""]
-              else:
-                  lines += ["BLOCKED - no reviewed TREE. Verify independently before pinning.", ""]
-                  blocked = True
-              if not allowed:
-                  lines += ["BLOCKED - no maintainer file list for this PR.", ""]
-                  blocked = True
-              else:
-                  before = fingerprint(old, allowed.keys())
-                  after = fingerprint(new, allowed.keys())
-                  lines += ["SHA-256 of tracked entries outside your list", "",
-                            f"    Before  {before}", f"    After   {after}", ""]
-                  if before != after:
+                  if set(allowed) != changed:
+                      lines += ["BLOCKED - explicit file list differs from the changed files.", ""]
                       blocked = True
-
-              review = len(changed) > 12
-              if review:
+              else:
+                  lines += ["Automatic report. Check every listed file and the full diff before approval.", ""]
+              excluded = allowed.keys() if scope else changed
+              before = fingerprint(old, excluded)
+              after = fingerprint(new, excluded)
+              lines += ["SHA-256 of tracked entries outside the listed files", "",
+                        f"    Before  {before}", f"    After   {after}", ""]
+              if before != after:
+                  lines += ["BLOCKED - content outside the listed files changed.", ""]
+                  blocked = True
+              if len(changed) > 12:
                   lines += ["More than 12 files changed. Check for unrelated work.", ""]
               lines += ["Changes and abbreviated Git object IDs", ""]
               for path in sorted(changed):
@@ -273,7 +276,10 @@ jobs:
                       detail, archive_block = archive_change(left, right, permission)
                       reasons.append(("BLOCKED - " if archive_block else "") + detail)
                       blocked |= archive_block
-                  if permission != op and not (permission == "REWRITE" and op == "M"):
+                  if not scope and (op in {"D", "T"} or (left and right and left[0] != right[0])):
+                      reasons.append("BLOCKED - deletion, rename or mode change needs an explicit scope")
+                      blocked = True
+                  if scope and permission != op and not (permission == "REWRITE" and op == "M"):
                       reasons.append("BLOCKED - outside approved operations")
                       blocked = True
                   if op == "D":
@@ -323,8 +329,6 @@ jobs:
                           if stubs:
                               reasons.append("BLOCKED - empty functions " + ascii(stubs))
                               blocked = True
-                  if reasons:
-                      review = True
                   ids = [item[2][:12].decode("ascii") if item else "-" for item in (left, right)]
                   lines.append(f"    {op} {json.dumps(path)}  +{added} -{removed}  {ids[0]} -> {ids[1]}")
                   if reasons:
@@ -332,31 +336,28 @@ jobs:
 
               if blocked:
                   decision = "Blocked. Review each BLOCKED message below before merging."
-              elif review:
-                  decision = "Read the full diff and verify the submitted commit before approving."
               else:
-                  decision = "No extra review job. Read the diff before merging."
+                  decision = "Awaiting owner review. Compare Files changed with this report, then review provenbugs-review."
               lines[2:2] = [decision, ""]
               summary = "\n".join(lines) + "\n"
               if len(summary) > 900_000:
                   raise SystemExit("Summary too large. Split this PR.")
-              return summary, blocked, review
+              return summary, blocked, proposed
 
 
           if revision("HEAD") != os.environ["GITHUB_SHA"]:
               raise SystemExit("The checkout does not match the requested merge commit.")
           scope = fork_scope() if os.environ["IS_FORK"] == "true" else os.environ.get("SCOPE", "")
-          summary, blocked, review = inspect("HEAD", scope)
+          summary, blocked, proposed = inspect("HEAD", scope)
           Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(summary, encoding="utf-8")
           if blocked:
               raise SystemExit("See the Actions run summary for blocked files.")
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              print("review=" + ("yes" if review else "no"), file=output)
+              print("tree=" + proposed, file=output)
 
   review:
     name: Review changed files
     needs: inspect
-    if: needs.inspect.outputs.review == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     environment:
@@ -387,16 +388,41 @@ jobs:
     name: ProvenBugs PR guard
     if: always()
     needs: [inspect, review]
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require successful inspection and any requested review
+      - name: Require successful inspection and owner review of this snapshot
         env:
           INSPECTION: ${{ needs.inspect.result }}
-          REQUIRED: ${{ needs.inspect.outputs.review }}
           DECISION: ${{ needs.review.result }}
+          TREE: ${{ needs.inspect.outputs.tree }}
+          PR_NUMBER: ${{ github.event.number }}
+          GH_TOKEN: ${{ github.token }}
+        shell: python3 -I {0}
         run: |
-          case "$INSPECTION/$REQUIRED/$DECISION" in
-            success/yes/success|success/no/skipped) exit 0 ;;
-            *) echo "Inspection or required review is incomplete. See the run summary." ; exit 1 ;;
-          esac
+          import json
+          import os
+          import urllib.request
+
+          if os.environ["INSPECTION"] != "success":
+              raise SystemExit("Inspection failed. Open the run summary for blocked files or inspection errors.")
+          if os.environ["DECISION"] != "success":
+              raise SystemExit("The protected owner review did not succeed. See Review changed files.")
+
+          def get(path):
+              url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}"
+              request = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"]})
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  return json.load(response)
+
+          merge = get("git/commits/" + os.environ["GITHUB_SHA"])
+          pr = get("pulls/" + str(int(os.environ["PR_NUMBER"])))
+          parents = [item["sha"] for item in merge["parents"]]
+          if pr["state"] != "open" or pr["base"]["ref"] != "main" or parents != [pr["base"]["sha"], pr["head"]["sha"]]:
+              raise SystemExit("The PR or main changed. Update the branch and review a fresh run.")
+          if merge["tree"]["sha"] != os.environ["TREE"]:
+              raise SystemExit("The merge tree differs from the inspected snapshot.")
+          print("Owner review confirmed for tree", merge["tree"]["sha"])
