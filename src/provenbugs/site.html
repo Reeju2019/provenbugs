@@ -172,7 +172,7 @@ function choices(id, names, label, pick) {
   for (const name of names) {
     const button = el("button", "", label(name));
     button.value = name;
-    button.onclick = () => { reviewer = pick(name); show(); };
+    button.onclick = () => { reviewer = pick(name); show(); remember(); };
     $(id).append(button);
   }
 }
@@ -222,7 +222,8 @@ function show() {
       if (task.category !== kind || !result) return;
       const row = el("button", "task", mark(result.bad.mark), mark(result.good.mark), el("span", "", task.title));
       row.setAttribute("aria-label", `${task.title}: ${words[result.bad.mark]}, twin: ${words[result.good.mark]}`);
-      row.onclick = () => { open = i; detail(); $("dialog").showModal(); };
+      // A new entry in the history, so that "Back" closes the answer and stays on the page.
+      row.onclick = () => { open = i; detail(); $("dialog").showModal(); history.pushState({ pushed: true }, "", address()); };
       group.append(row);
     });
     return group;
@@ -270,11 +271,46 @@ function step(by) {
   const n = data.tasks.length;
   do open = (open + by + n) % n; while (!reviewer.results[data.tasks[open].id]);
   detail();
+  remember();
 }
 $("previous").onclick = () => step(-1);
 $("next").onclick = () => step(1);
 $("close").onclick = () => $("dialog").close();
-show();
+
+// The part of the address after # says what is shown, so that a link can be sent.
+function address() {
+  const choice = new URLSearchParams({ model: reviewer.model, way: reviewer.style });
+  if ($("dialog").open) choice.set("task", data.tasks[open].id);
+  return `#${choice}`;
+}
+function remember() {
+  history.replaceState(history.state, "", address());
+}
+const asked = () => new URLSearchParams(location.hash.slice(1));
+// Show what the address says. A name that does not exist changes nothing.
+function follow() {
+  const choice = asked();
+  const model = choice.get("model") ?? reviewer.model;
+  const way = choice.get("way") ?? reviewer.style;
+  reviewer = find(model, way) ?? data.reviewers.find((r) => r.model === model) ?? reviewer;
+  show();
+  const task = data.tasks.findIndex((t) => t.id === choice.get("task") && reviewer.results[t.id]);
+  if (task < 0) {
+    if ($("dialog").open) $("dialog").close();
+    return;
+  }
+  open = task;
+  detail();
+  if (!$("dialog").open) $("dialog").showModal();
+}
+$("dialog").onclose = () => {
+  // After "Back", the address no longer names a task and there is nothing to do.
+  if ($("dialog").open || !asked().has("task")) return;
+  if (history.state?.pushed) history.back();
+  else remember();
+};
+window.onpopstate = follow;
+follow();
 </script>
 </body>
 </html>
