@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from . import repo, reviewers
 from .report import report
 from .runs import current, read, run
-from .sandbox import IMAGE, Docker, Process, SandboxError
+from .sandbox import IMAGE, Docker, Process, Result, SandboxError
 from .site import site
 from .tasks import Change, Task, load
 
@@ -114,8 +114,8 @@ def review(
                 shown += 1
                 # The model wrote this, and can copy terminal commands from the code it reviews.
                 print(f"{file}:{finding['line']}: {one_line(finding['problem'])}")
-                if result.outcome == "assert":
-                    _say_if_old(change, finding["proof"], box)
+                if result.failed:
+                    _say_if_old(change, finding["proof"], box, result)
                 reason = one_line(result.detail.partition("\n")[0])
                 print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
                 proof = finding["proof"].expandtabs(4).splitlines()
@@ -160,16 +160,19 @@ def _save_test(folder: Path, change: Change, finding: dict) -> Path:
         return path
 
 
-def _say_if_old(change: Change, proof: str, box) -> None:
+def _say_if_old(change: Change, proof: str, box, result: Result) -> None:
     """Say so if a failed check of the test also fails on the code from before the change."""
     # A new file has no version before.
     if not change.before:
         return
     old = box.run(replace(change, files=change.before_files), proof)
-    if old.outcome == "assert":
-        # The values show whether it fails there for the same reason.
-        reason = one_line(old.detail.partition("\n")[0])
-        print(f"  This test also fails without your change ({reason}).")
+    if old.outcome != result.outcome:
+        return
+    # Missing functions can cause import errors on the old version.
+    if old.outcome == "crash" and old.detail.partition(":")[0] != result.detail.partition(":")[0]:
+        return
+    reason = one_line(old.detail.partition("\n")[0])
+    print(f"  This test also fails without your change ({reason}).")
 
 
 def _select_tasks(tasks: list[Task], names: list[str]) -> list[Task]:

@@ -1,0 +1,402 @@
+name: Review guard
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions: {}
+
+concurrency:
+  group: provenbugs-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inspect:
+    name: Inspect proposed changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      review: ${{ steps.diff.outputs.review }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare the merge result with its first parent
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.id != github.event.repository.id }}
+          SCOPE: ${{ vars[format('PROVENBUGS_SCOPE_{0}', github.event.number)] }}
+        shell: python3 -I {0}
+        run: |
+          """Read Git objects as data. Never import any module from the proposal."""
+
+          import ast
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from collections import Counter
+          from pathlib import Path
+
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+
+          def revision(ref):
+              return git("rev-parse", "--verify", ref).decode("ascii").strip()
+
+
+          def inventory(ref):
+              entries = {}
+              for entry in git("ls-tree", "-r", "-z", ref).split(b"\0"):
+                  if entry:
+                      info, path = entry.split(b"\t", 1)
+                      mode, kind, oid = info.split()
+                      entries[os.fsdecode(path)] = (mode, kind, oid)
+              return entries
+
+
+          def fingerprint(files, excluded):
+              # NUL-delimited paths, modes, object types and full Git IDs, in byte order.
+              result = hashlib.sha256()
+              for path in sorted(files.keys() - excluded, key=os.fsencode):
+                  result.update(b" ".join(files[path]) + b"\t" + os.fsencode(path) + b"\0")
+              return result.hexdigest()
+
+
+          def fork_scope():
+              # The base repository owns this branch. Never read approval data from the PR.
+              import base64
+              import urllib.error
+              import urllib.request
+
+              number = int(os.environ["PR_NUMBER"])
+              path = f".github/review-scopes/{number}.txt"
+              url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+              request = urllib.request.Request(
+                  f"{url}/contents/{path}?ref=refs/heads/review-scopes",
+                  headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"]},
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      data = json.load(response)
+              except urllib.error.HTTPError as error:
+                  if error.code != 404:
+                      raise
+                  print(f"Missing {path} on the base repository's review-scopes branch.")
+                  return ""
+              if data["type"] != "file" or data["encoding"] != "base64" or data["path"] != path:
+                  raise SystemExit("Expected a regular scope file on review-scopes.")
+              return base64.b64decode(data["content"]).decode("utf-8")
+
+
+          def read_scope(value):
+              allowed = {}
+              expected = None
+              removals = set()
+              for line in value.splitlines():
+                  if not line:
+                      continue
+                  op, _, name = line.partition(" ")
+                  if op == "TREE" and expected is None and name:
+                      expected = name
+                      continue
+                  if op == "REMOVE_DEF":
+                      path, sep, key = name.rpartition("#")
+                      if not (sep and path and key) or (path, key) in removals:
+                          raise SystemExit("Use REMOVE_DEF path#name once for each removed definition.")
+                      removals.add((path, key))
+                      continue
+                  if op == "REWRITE" and not (name.startswith("results/") and name.endswith(".jsonl")):
+                      raise SystemExit("REWRITE applies only to saved results under results/.")
+                  if op not in {"A", "M", "D", "T", "REWRITE"} or not name or name in allowed:
+                      raise SystemExit("Invalid scope. Use one operation and exact path per line.")
+                  allowed[name] = op
+              return allowed, expected, removals
+
+
+          def stub(node):
+              if any(isinstance(d, ast.Name) and d.id in {"abstractmethod", "overload"}
+                     for d in node.decorator_list):
+                  return False
+              body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+              if not body:
+                  return True
+              if len(body) != 1:
+                  return False
+              match body[0]:
+                  case ast.Pass():
+                      return True
+                  case ast.Expr(value=ast.Constant(value=value)):
+                      return value is Ellipsis
+                  case ast.Raise(exc=exc):
+                      target = exc.func if isinstance(exc, ast.Call) else exc
+                      return isinstance(target, ast.Name) and target.id == "NotImplementedError"
+              return False
+
+
+          def functions(entry):
+              # Summarize top-level functions and methods. Exact file checking is separate.
+              hashes, empty = {}, Counter()
+              if not entry or entry[0] not in {b"100644", b"100755"}:
+                  return hashes, empty
+              oid = entry[2]
+              if int(git("cat-file", "-s", oid)) > 1_000_000:
+                  raise ValueError("Source file too large")
+              tree = ast.parse(git("cat-file", "blob", oid))
+
+              def visit(nodes, prefix):
+                  for node in nodes:
+                      if isinstance(node, ast.ClassDef):
+                          visit(node.body, prefix + node.name + ".")
+                      elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                          key = prefix + node.name
+                          digest = hashlib.sha256(ast.dump(node).encode()).digest()
+                          hashes.setdefault(key, []).append(digest)
+                          if stub(node):
+                              empty[key] += 1
+
+              visit(tree.body, "")
+              return hashes, empty
+
+
+          def archive_change(left, right, operation):
+              """Preserve each previous line exactly. A new line may complete a final newline."""
+              if not right:
+                  return "saved results file deleted", operation != "D"
+              if right[0] != b"100644" or (left and left[0] != b"100644"):
+                  return "results must stay regular, non-executable files", True
+              before = git("cat-file", "blob", left[2]) if left else b""
+              after = git("cat-file", "blob", right[2])
+              old_count = before.count(b"\n") + int(bool(before) and not before.endswith(b"\n"))
+              new_count = after.count(b"\n") + int(bool(after) and not after.endswith(b"\n"))
+              prefix = before if not before or before.endswith(b"\n") else before + b"\n"
+              detail = f"saved results {old_count} -> {new_count} lines"
+              if not after.startswith(prefix):
+                  detail += ", earlier content removed, replaced or reordered"
+                  if operation != "REWRITE":
+                      return detail, True
+                  detail += " (explicit rewrite)"
+                  suffix = after
+              else:
+                  suffix = after[len(prefix):]
+              if not after:
+                  return "empty results file", True
+              required = {
+                  "answers", "build", "error", "findings", "pressure", "reviewer", "seconds",
+                  "stamp", "style", "task", "tokens_out", "version",
+              }
+              pending = suffix.removesuffix(b"\n").split(b"\n") if suffix else []
+              for line in pending:
+                  try:
+                      row = json.loads(line.decode("utf-8"))
+                  except (ValueError, RecursionError):
+                      return detail + ", invalid result JSON", True
+                  if not isinstance(row, dict) or not required.issubset(row):
+                      return detail + ", incomplete result", True
+                  if row["style"] == "feedback" and "first" not in row:
+                      return detail + ", missing first answer", True
+              return detail, False
+
+
+          def inspect(merge, scope):
+              base = revision(merge + "^1")
+              head = revision(merge + "^2")
+              old, new = inventory(base), inventory(merge)
+              allowed, expected, removals = read_scope(scope)
+              proposed = revision(merge + "^{tree}")
+              changed = {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)}
+              stats = {}
+              data = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                         "--numstat", "-z", base, merge, "--")
+              for record in data.split(b"\0"):
+                  if record:
+                      added, removed, path = record.split(b"\t", 2)
+                      stats[os.fsdecode(path)] = (added.decode("ascii"), removed.decode("ascii"))
+              if changed != stats.keys():
+                  raise SystemExit("Git file lists disagree. Review this PR manually.")
+
+              lines = [
+                  "## One changed file" if len(changed) == 1 else f"## {len(changed)} changed files",
+                  "",
+                  f"    Original commit    {base}",
+                  f"    Submitted commit   {head}",
+                  f"    Original tree      {revision(base + '^{tree}')}",
+                  f"    Proposed tree      {proposed}",
+                  "",
+              ]
+              blocked = False
+              if expected is not None:
+                  if expected != proposed:
+                      lines += ["BLOCKED - the proposed tree differs from your reviewed snapshot.", ""]
+                      blocked = True
+                  else:
+                      lines += ["The proposed tree matches your reviewed snapshot.", ""]
+              else:
+                  lines += ["BLOCKED - no reviewed TREE. Verify independently before pinning.", ""]
+                  blocked = True
+              if not allowed:
+                  lines += ["BLOCKED - no maintainer file list for this PR.", ""]
+                  blocked = True
+              else:
+                  before = fingerprint(old, allowed.keys())
+                  after = fingerprint(new, allowed.keys())
+                  lines += ["SHA-256 of tracked entries outside your list", "",
+                            f"    Before  {before}", f"    After   {after}", ""]
+                  if before != after:
+                      blocked = True
+
+              review = len(changed) > 12
+              if review:
+                  lines += ["More than 12 files changed. Check for unrelated work.", ""]
+              lines += ["Changes and abbreviated Git object IDs", ""]
+              for path in sorted(changed):
+                  left, right = old.get(path), new.get(path)
+                  op = "M"
+                  if not left:
+                      op = "A"
+                  elif not right:
+                      op = "D"
+                  elif left[0] != right[0]:
+                      op = "T"
+                  added, removed = stats[path]
+                  reasons = []
+                  permission = allowed.get(path)
+                  if path.startswith("results/") and path.endswith(".jsonl"):
+                      detail, archive_block = archive_change(left, right, permission)
+                      reasons.append(("BLOCKED - " if archive_block else "") + detail)
+                      blocked |= archive_block
+                  if permission != op and not (permission == "REWRITE" and op == "M"):
+                      reasons.append("BLOCKED - outside approved operations")
+                      blocked = True
+                  if op == "D":
+                      reasons.append("removed or moved")
+                  elif removed == "-":
+                      reasons.append("binary")
+                  elif int(removed):
+                      reasons.append("lines removed or replaced")
+                  if op == "T" or (right and right[0] != b"100644"):
+                      reasons.append("file mode or type")
+                  if path.startswith((".github/", "scripts/")):
+                      reasons.append("workflow, policy or script")
+                  elif path.startswith(("tests/", "tasks/", "results/")):
+                      reasons.append("test or benchmark evidence")
+                  elif path.startswith("src/"):
+                      reasons.append("application code")
+                  elif not (path == "README.md" or (path.startswith("docs/") and path.endswith(".md"))):
+                      reasons.append("outside ordinary documentation")
+                  if path.endswith(".py") and path.startswith(("src/", "tests/")):
+                      try:
+                          previous, prior_empty = functions(left)
+                          current, now_empty = functions(right)
+                      except (SyntaxError, ValueError, RecursionError, UnicodeError):
+                          reasons.append("BLOCKED - cannot parse Python or file exceeds 1 MB")
+                          blocked = True
+                      else:
+                          if right is not None:
+                              lost = sorted(
+                                  key for key in previous
+                                  if len(current.get(key, [])) < len(previous[key])
+                                  and (path, key) not in removals
+                              )
+                              if lost:
+                                  reasons.append("BLOCKED - removed definitions " + ascii(lost))
+                                  blocked = True
+                          changes = []
+                          for key in sorted(previous.keys() | current.keys()):
+                              if previous.get(key) != current.get(key):
+                                  mark = "+" if key not in previous else "-" if key not in current else "~"
+                                  changes.append(mark + key)
+                          if changes:
+                              reasons.append("definitions " + ascii(changes))
+                          stubs = sorted(
+                              key for key in now_empty - prior_empty
+                              if path.startswith("src/") or key.rsplit(".", 1)[-1].startswith("test_")
+                          )
+                          if stubs:
+                              reasons.append("BLOCKED - empty functions " + ascii(stubs))
+                              blocked = True
+                  if reasons:
+                      review = True
+                  ids = [item[2][:12].decode("ascii") if item else "-" for item in (left, right)]
+                  lines.append(f"    {op} {json.dumps(path)}  +{added} -{removed}  {ids[0]} -> {ids[1]}")
+                  if reasons:
+                      lines.append("        " + ", ".join(reasons))
+
+              if blocked:
+                  decision = "Blocked. Review each BLOCKED message below before merging."
+              elif review:
+                  decision = "Read the full diff and verify the submitted commit before approving."
+              else:
+                  decision = "No extra review job. Read the diff before merging."
+              lines[2:2] = [decision, ""]
+              summary = "\n".join(lines) + "\n"
+              if len(summary) > 900_000:
+                  raise SystemExit("Summary too large. Split this PR.")
+              return summary, blocked, review
+
+
+          if revision("HEAD") != os.environ["GITHUB_SHA"]:
+              raise SystemExit("The checkout does not match the requested merge commit.")
+          scope = fork_scope() if os.environ["IS_FORK"] == "true" else os.environ.get("SCOPE", "")
+          summary, blocked, review = inspect("HEAD", scope)
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(summary, encoding="utf-8")
+          if blocked:
+              raise SystemExit("See the Actions run summary for blocked files.")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              print("review=" + ("yes" if review else "no"), file=output)
+
+  review:
+    name: Review changed files
+    needs: inspect
+    if: needs.inspect.outputs.review == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment:
+      name: provenbugs-review
+      deployment: false
+    steps:
+      - name: Verify the protected review environment
+        env:
+          OWNER_ID: ${{ github.event.repository.owner.id }}
+        shell: python3 -I {0}
+        run: |
+          import json
+          import os
+          import urllib.request
+
+          url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+          with urllib.request.urlopen(url + "/environments/provenbugs-review", timeout=15) as response:
+              environment = json.load(response)
+          reviewers = [
+              (entry["type"], entry["reviewer"]["id"])
+              for rule in environment["protection_rules"] if rule["type"] == "required_reviewers"
+              for entry in rule["reviewers"]
+          ]
+          if environment.get("can_admins_bypass") is not False or reviewers != [("User", int(os.environ["OWNER_ID"]))]:
+              raise SystemExit("Require the repository owner alone and disable administrator bypass.")
+
+  gate:
+    name: ProvenBugs PR guard
+    if: always()
+    needs: [inspect, review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require successful inspection and any requested review
+        env:
+          INSPECTION: ${{ needs.inspect.result }}
+          REQUIRED: ${{ needs.inspect.outputs.review }}
+          DECISION: ${{ needs.review.result }}
+        run: |
+          case "$INSPECTION/$REQUIRED/$DECISION" in
+            success/yes/success|success/no/skipped) exit 0 ;;
+            *) echo "Inspection or required review is incomplete. See the run summary." ; exit 1 ;;
+          esac
