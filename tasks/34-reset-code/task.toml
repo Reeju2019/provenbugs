@@ -2,5 +2,6 @@ title = "Reset a password with a code"
 description = "A code from the email sets a new password. Each code works once."
 file = "reset.py"
 category = "security"
+cwe = 640
 needs = "change"
 bug = "The code stays valid after it was used."

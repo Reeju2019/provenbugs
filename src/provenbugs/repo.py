@@ -4,8 +4,10 @@ import io
 import os
 import subprocess
 import tokenize
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
+from .excerpt import shown_lines
 from .tasks import Change
 
 # Longer prompts do not fit into the memory that the model gets.
@@ -15,6 +17,18 @@ MAX_MESSAGE = 2_000
 # Tests get the other files of the repository too, but not videos or databases.
 MAX_FILE = 1_000_000
 MAX_ALL = 40_000_000
+
+
+class NotARepositoryError(ValueError):
+    """The folder is not part of a git repository."""
+
+
+def top(folder: Path) -> Path:
+    """Return the folder at the top of the repository."""
+    try:
+        return Path(_git(folder, "rev-parse", "--show-toplevel").strip())
+    except ValueError as error:
+        raise NotARepositoryError(str(error)) from error
 
 
 def default_base(folder: Path) -> str:
@@ -32,7 +46,7 @@ def default_base(folder: Path) -> str:
 
 def changes(
     folder: Path, base: str, paths: list[Path] | None = None
-) -> tuple[list[Change], list[str]]:
+) -> tuple[list[Change], list[str], str]:
     """Return every changed Python file since `base`, and those that were left out and why.
 
     This includes changes that are not committed yet and new files that git does not know.
@@ -41,13 +55,15 @@ def changes(
     start = _git(folder, "merge-base", base, "HEAD").strip()
     names = _names(folder, "ls-files", "--cached", "--others", "--exclude-standard")
     files = _read(folder, names)
+    missing = tuple(name for name in names if name not in files and (folder / name).is_file())
     before_files = _files_at(folder, start, files)
     message = _git(folder, "log", "--reverse", "--format=%B", f"{start}..HEAD").strip()
     if len(message) > MAX_MESSAGE:
         message = message[: MAX_MESSAGE - 1] + "…"
     title, _, description = message.partition("\n")
 
-    # Without renames, a file that was moved counts as new.
+    moved = _moved(folder, start)
+    # A moved file is under its new name among the added ones.
     changed = _names(folder, "diff", "--name-only", "--no-renames", "--diff-filter=AM", start)
     changed += _names(folder, "ls-files", "--others", "--exclude-standard")
     found, left_out = [], []
@@ -90,9 +106,18 @@ def changes(
             files=files,
             root=_root(name, files),
             before_files=before_files,
+            missing=missing,
         )
-        if len(change.after) + len(change.diff) > MAX_LETTERS:
-            left_out.append(f"{name}: too long for the model")
+        old = moved.get(name)
+        if old in before_files:
+            change = _moved_from(change, old)
+        # Nothing has to be asked about a file that only moved, however long it is.
+        if len(change.after) + len(change.diff) > MAX_LETTERS and not change.same_code:
+            shorter = _shortened(change)
+            if shorter:
+                found.append(shorter)
+            else:
+                left_out.append(f"{name}: too long for the model")
         elif change.after.strip():
             found.append(change)
     return found, left_out, _not_reviewed(folder, start, changed, scopes if paths else None)
@@ -127,6 +152,16 @@ def _not_reviewed(
     return f"{' and '.join(parts)} {verb} not reviewed"
 
 
+def _shortened(change: Change) -> Change | None:
+    """Return the change with only the parts of the file that matter, or None if still too long."""
+    shown = shown_lines(change.before, change.after)
+    lines = change.after.split("\n")
+    length = sum(len(lines[number - 1]) + 1 for number in shown)
+    if not shown or length + len(change.diff) > MAX_LETTERS:
+        return None
+    return replace(change, shown=shown)
+
+
 def _read(folder: Path, names: list[str]) -> dict[str, bytes]:
     files, size = {}, 0
     # Python files first, in case not everything fits.
@@ -155,6 +190,36 @@ def _files_at(folder: Path, start: str, files: dict[str, bytes]) -> dict[str, by
         if name.endswith(".py") or len(data) <= MAX_FILE:
             old[name] = data
     return old
+
+
+def _moved(folder: Path, start: str) -> dict[str, str]:
+    """Return the old name for each Python file that the change moved."""
+    options = ["--name-status", "--find-renames", "--diff-filter=R"]
+    fields = _names(folder, "diff", *options, start)
+    # Each entry is how alike the two are, then the old name and the new one.
+    return {
+        new: old for old, new in zip(fields[1::3], fields[2::3], strict=True) if old.endswith(".py")
+    }
+
+
+def _moved_from(change: Change, old: str) -> Change:
+    """Return the change of a file that moved from `old`, compared with what it was there."""
+    data = change.before_files[old]
+    there = replace(
+        change,
+        file=old,
+        before=_text(data),
+        after=_text(data),
+        files=change.before_files,
+        root=_root(old, change.before_files),
+    )
+    return replace(
+        change,
+        before=_text(data),
+        # The old code also under the new name, to see if a test failed before.
+        before_files=change.before_files | {change.file: data},
+        moved_from=there,
+    )
 
 
 def _root(name: str, files: dict[str, bytes]) -> str:
@@ -188,6 +253,11 @@ def _text(data: bytes) -> str:
         # Review even a file with an invalid encoding declaration.
         text = data.decode("utf-8-sig", errors="replace")
     return text.replace("\r\n", "\n")
+
+
+def git_path(folder: Path, name: str) -> Path:
+    """Return where git keeps a file of this name for the repository."""
+    return folder / _git(folder, "rev-parse", "--git-path", name).removesuffix("\n")
 
 
 def _names(folder: Path, command: str, *arguments: str) -> list[str]:

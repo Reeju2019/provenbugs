@@ -1,5 +1,6 @@
 """Load the tasks. Each one is a code change in two versions: one correct, one with a bug."""
 
+import ast
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -25,6 +26,23 @@ class Change:
     root: str = "."
     # The same files as they were before the whole change. Only a change from git has them.
     before_files: dict[str, bytes] = field(default_factory=dict)
+    # Files of the repository that the tests cannot have: links, and what is too large.
+    missing: tuple[str, ...] = ()
+    # The file as it was, under its old name, if the change moved it.
+    moved_from: "Change | None" = None
+    # For a file that is too long: the lines that the model sees. Empty means all.
+    shown: tuple[int, ...] = ()
+
+    @property
+    def same_code(self) -> bool:
+        """Return True if Python reads the same code before and after the change."""
+        if not self.before:
+            return False
+        try:
+            old, new = (ast.dump(ast.parse(text)) for text in (self.before, self.after))
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return False
+        return old == new
 
     @property
     def module(self) -> str:
@@ -81,6 +99,8 @@ class Task:
     good: str
     bad: str
     hidden_test: str
+    # For security pairs: the number of the weakness at cwe.mitre.org. The model never sees it.
+    cwe: int = 0
 
     def change(self, version: str) -> Change:
         after = {"good": self.good, "bad": self.bad}[version]
@@ -124,7 +144,7 @@ def _new_lines(old: str, new: str) -> set[int]:
     return found
 
 
-def _facts(path: Path) -> dict[str, str]:
+def _facts(path: Path) -> dict:
     """Check task.toml before using its file name or passing its fields to Task."""
     try:
         facts = tomllib.loads(_read(path / "task.toml"))
@@ -132,10 +152,17 @@ def _facts(path: Path) -> dict[str, str]:
         raise ValueError(f"{path.name}: invalid task.toml: {error}") from error
 
     fields = {"title", "description", "file", "category", "needs", "bug"}
+    if facts.get("category") == "security":
+        fields.add("cwe")
     problems = [f"missing {key}" for key in sorted(fields - facts.keys())]
-    problems += [f"unknown {key}" for key in sorted(facts.keys() - fields)]
+    for key in sorted(facts.keys() - fields):
+        reason = "cwe is only for security pairs" if key == "cwe" else f"unknown {key}"
+        problems.append(reason)
     for key, value in facts.items():
-        if not isinstance(value, str):
+        if key == "cwe":
+            if type(value) is not int or value < 1:
+                problems.append("cwe must be a positive whole number")
+        elif not isinstance(value, str):
             problems.append(f"{key} must be a string")
     if problems:
         raise ValueError(f"{path.name}: {', '.join(problems)}")

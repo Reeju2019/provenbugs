@@ -14,7 +14,7 @@ keywords = ["code-review", "benchmark", "llm", "ollama", "evaluation"]
 dependencies = ["pytest>=8"]
 
 [project.optional-dependencies]
-dev = ["ruff==0.14.0"]
+dev = ["ruff==0.14.0", "pytest-xdist==3.9.0"]
 
 [project.scripts]
 provenbugs = "provenbugs.cli:main"
@@ -36,3 +36,5 @@ ignore = ["S101", "S603", "S607"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Several tests at a time: most start Python, which takes long on Windows. "-n0" for one.
+addopts = "-n auto"

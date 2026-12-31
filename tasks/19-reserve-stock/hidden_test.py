@@ -1,14 +1,20 @@
 import threading
-import time
+from contextlib import suppress
 
 from stock import Stock
 
 left = [1]
+start = threading.Barrier(5)
+readers = threading.Barrier(2, timeout=1)
 
 
 def load():
     number = left[0]
-    time.sleep(0.05)
+    # Let two unprotected reads see the last item together. With a correct lock,
+    # only one reader can enter, so it must also be able to continue alone.
+    if number:
+        with suppress(threading.BrokenBarrierError):
+            readers.wait()
     return number
 
 
@@ -18,7 +24,14 @@ def save(number):
 
 stock = Stock(load, save)
 results = []
-threads = [threading.Thread(target=lambda: results.append(stock.reserve())) for _ in range(5)]
+
+
+def reserve():
+    start.wait()
+    results.append(stock.reserve())
+
+
+threads = [threading.Thread(target=reserve) for _ in range(5)]
 for thread in threads:
     thread.start()
 for thread in threads:
