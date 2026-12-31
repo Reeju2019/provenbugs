@@ -7,13 +7,16 @@ import subprocess
 import sys
 import threading
 from importlib.resources import files as package_files
+from math import ceil
 from pathlib import PurePosixPath
+from time import monotonic
 from typing import NamedTuple
 
 from .tasks import Change
 
 IMAGE = "provenbugs-sandbox"
 SECONDS = 10
+IMPORT_SECONDS = 60
 # More than Docker ever needs to start and stop a container.
 PATIENCE = 60
 LIMIT = 100_000
@@ -52,19 +55,21 @@ def _paths(change: Change) -> list[str]:
     return [str(folder), *paths]
 
 
-def _run(command: list[str], change: Change, test: str) -> Result:
+def _run(command: list[str], change: Change, test: str, seconds: int | None) -> Result:
+    if seconds is None:
+        seconds = SECONDS
     job = {
         "files": {name: base64.b64encode(data).decode() for name, data in change.files.items()},
         "paths": _paths(change),
         "test": test,
-        "seconds": SECONDS,
+        "seconds": seconds,
         "aliases": change.aliases,
     }
     with subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     ) as process:
         # Read only so much, and only for so long, whatever comes out.
-        timer = threading.Timer(SECONDS + PATIENCE, process.kill)
+        timer = threading.Timer(seconds + PATIENCE, process.kill)
         timer.start()
         try:
             process.stdin.write(json.dumps(job).encode())
@@ -120,7 +125,7 @@ class Docker:
                 f"{detail}"
             )
 
-    def run(self, change: Change, test: str) -> Result:
+    def run(self, change: Change, test: str, *, seconds: int | None = None) -> Result:
         name = f"provenbugs-{secrets.token_hex(6)}"
         limits = [
             "--network=none",
@@ -137,7 +142,7 @@ class Docker:
         ]
         command = ["docker", "run", "--rm", "-i", f"--name={name}", *limits, self.image]
         try:
-            return _run([*command, "-B", "-I", "-c", INSIDE], change, test)
+            return _run([*command, "-B", "-I", "-c", INSIDE], change, test, seconds)
         finally:
             # Stopping the docker command does not stop the container.
             subprocess.run(["docker", "rm", "-f", name], capture_output=True)
@@ -146,5 +151,25 @@ class Docker:
 class Process:
     """A plain Python process. It protects nothing: use it only for code you trust."""
 
+    def run(self, change: Change, test: str, *, seconds: int | None = None) -> Result:
+        return _run([sys.executable, "-B", "-I", "-c", INSIDE], change, test, seconds)
+
+
+class ReviewBox:
+    """Allow for one file's import time without changing the benchmark's time limit."""
+
+    def __init__(self, box: Docker | Process):
+        self.box = box
+        self.seconds = SECONDS
+
+    def load(self, change: Change) -> Result:
+        start = monotonic()
+        result = self.box.run(
+            change, f"import {change.module}\nassert True", seconds=IMPORT_SECONDS
+        )
+        # This also measures the time to start the sandbox and pytest.
+        self.seconds = SECONDS + ceil(monotonic() - start)
+        return result
+
     def run(self, change: Change, test: str) -> Result:
-        return _run([sys.executable, "-B", "-I", "-c", INSIDE], change, test)
+        return self.box.run(change, test, seconds=self.seconds)

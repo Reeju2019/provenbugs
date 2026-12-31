@@ -177,7 +177,7 @@ Every task has a hidden test, which must fail on the bad version and pass on the
 
 ## Running code that a model wrote
 
-A model's test is code from a stranger. It runs in a Docker container without network, without folders from your computer, and without rights, with 512 MB of memory and 10 seconds. The code goes in through standard input. What comes out is cut at 100,000 characters, and only five results are accepted. [The tests](tests/test_sandbox.py) try to break out of it, to fake a result and to fill the disk.
+A model's test is code from a stranger. It runs in a Docker container without network, without folders from your computer, and without rights, with 512 MB of memory. The benchmark allows 10 seconds per test. For `review`, the initial import check gets up to 60 seconds. Each test then gets 10 seconds plus the time that check took, rounded up to the next second. The code goes in through standard input. What comes out is cut at 100,000 characters, and only five results are accepted. [The tests](tests/test_sandbox.py) try to break out of it, to fake a result and to fill the disk.
 
 ## Limits
 

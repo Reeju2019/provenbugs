@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from . import repo, reviewers
 from .report import report
 from .runs import current, read, run
-from .sandbox import IMAGE, Docker, Process, Result, SandboxError
+from .sandbox import IMAGE, Docker, Process, Result, ReviewBox, SandboxError
 from .site import site
 from .tasks import Change, Task, load
 
@@ -73,7 +73,8 @@ def review(
     try:
         for number, change in enumerate(changes):  # noqa: B007
             # If the code does not even load, every test fails and none of them means anything.
-            loads = box.run(change, f"import {change.module}\nassert True")
+            timed = ReviewBox(box)
+            loads = timed.load(change)
             if loads.outcome != "pass":
                 left_out.append(
                     f"{change.file}: cannot be imported in the sandbox ({loads.detail})"
@@ -82,7 +83,7 @@ def review(
             file = one_line(change.file)
             print(f"Reviewing {file} ...", file=sys.stderr, flush=True)
             try:
-                answer = reviewer.review(change, False, box)
+                answer = reviewer.review(change, False, timed)
             except HTTPError as error:
                 # The server answered. A connection failure still stops the whole review.
                 left_out.append(f"{change.file}: {error}")
@@ -102,7 +103,7 @@ def review(
                 continue
             reviewed += 1
             for finding in answer.findings:
-                result = box.run(change, finding["proof"])
+                result = timed.run(change, finding["proof"])
                 if not result.failed and not show_all:
                     hidden += 1
                     continue
@@ -112,7 +113,7 @@ def review(
                 # The model wrote this, and can copy terminal commands from the code it reviews.
                 print(f"{file}:{finding['line']}: {one_line(finding['problem'])}")
                 if result.failed:
-                    _say_if_old(change, finding["proof"], box, result)
+                    _say_if_old(change, finding["proof"], timed, result)
                 reason = one_line(result.detail.partition("\n")[0])
                 print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
                 proof = finding["proof"].expandtabs(4).splitlines()
