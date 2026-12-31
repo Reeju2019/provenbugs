@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 CHILD = '''
-import asyncio, inspect, ipaddress, json, os, shutil, socket, sys, unittest
+import asyncio, inspect, ipaddress, json, os, shutil, socket, subprocess, sys, unittest
 import pytest
 from importlib.machinery import ModuleSpec
 from importlib.util import spec_from_file_location
@@ -35,11 +35,11 @@ class Lacks:
     in the place of the network, to see what the code does then, is not noticed here.
     """
 
-    limit = hint = ""
+    limit = hint = program = ""
     local = False
 
     def __init__(self):
-        self.missing = {os.path.join(code, name): name for name in sandbox["missing"]}
+        self.missing = {_same(os.path.join(code, name)): name for name in sandbox["missing"]}
         self.programs = set()
 
     def note(self, reason):
@@ -51,11 +51,18 @@ class Lacks:
 
     def audit(self, event, args):
         if event == "open" and self.missing and isinstance(args[0], str | bytes):
-            name = self.missing.get(os.path.abspath(os.fsdecode(args[0])))
+            name = self.missing.get(_same(os.fsdecode(args[0])))
             if name:
                 self.note(f"{name} is not in the sandbox: it is a link, or too large to copy")
         elif event == "subprocess.Popen":
-            self.programs.add(str(args[0]))
+            executable, command = args[0], args[1]
+            if executable is None:
+                # Windows gets the whole command in one line, which starts with the program.
+                line = str(command)
+                quoted = line.startswith('"')
+                executable = line[1:].partition('"')[0] if quoted else line.partition(" ")[0]
+            self.program = str(executable)
+            self.programs.add(self.program)
         elif sandbox["network"]:
             return
         elif event in ("socket.getaddrinfo", "socket.gethostbyname"):
@@ -92,9 +99,19 @@ class Lacks:
                 self.hint = f"it does not have your environment variable {name}"
             elif isinstance(error, OSError) and "reading from stdin" in str(error):
                 self.hint = "the code asks for input, and nobody can type in a test"
-            elif isinstance(error, FileNotFoundError) and error.filename in self.programs:
-                if shutil.which(error.filename) is None:
-                    self.hint = f"it does not have the program {error.filename}"
+            elif isinstance(error, FileNotFoundError):
+                program = error.filename if error.filename in self.programs else None
+                # Windows does not say which program it did not find: it is the one just started.
+                start = getattr(subprocess.Popen, "_execute_child", None)
+                if error.filename is None and trace and start:
+                    program = self.program if trace.tb_frame.f_code is start.__code__ else None
+                if program and shutil.which(program) is None:
+                    self.hint = f"it does not have the program {program}"
+
+
+def _same(path):
+    """Return the path in the one way of writing it, so that two can be compared."""
+    return os.path.normcase(os.path.abspath(path))
 
 
 def _address(host):

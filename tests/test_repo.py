@@ -787,6 +787,8 @@ def test_a_repeated_test_and_a_made_up_line(folder, git, monkeypatch, capsys):
     ],
 )
 def test_only_a_change_of_the_code_is_asked(tmp_path, git, monkeypatch, capsys, after, asked):
+    # Git on Windows would else turn the line endings back, and nothing would have changed.
+    git("config", "core.autocrlf", "false")
     write(tmp_path, {"half.py": OLD})
     git("add", ".")
     git("commit", "-qm", "Start")

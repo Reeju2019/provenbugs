@@ -4,6 +4,7 @@ import json
 import socket
 import threading
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
 from pathlib import Path
@@ -566,23 +567,43 @@ def test_ctrl_c_during_a_review_names_the_files_left(monkeypatch, tmp_path, caps
 @pytest.mark.parametrize("reviewer", [reviewers.Snapshot(), reviewers.Structure()])
 def test_a_test_that_knows_only_how_the_code_looks_proves_nothing(reviewer):
     box = Process()
-    for task in TASKS:
+
+    def look(task):
         findings = reviewer.review(task.change("bad"), False, box).findings
-        results = judge(task, findings[0]["proof"], box)
+        return findings, judge(task, findings[0]["proof"], box)
+
+    # Several at a time: each runs a number of tests, and starting Python takes long on Windows.
+    with ThreadPoolExecutor(8) as pool:
+        looked = list(pool.map(look, TASKS))
+    for task, (findings, results) in zip(TASKS, looked, strict=True):
         # It tells the two versions apart, and only the copies show that it knows nothing.
         assert (results["bad"].outcome, results["good"].outcome) == ("assert", "pass")
         assert not any(proven(task, finding | {"tests": results}) for finding in findings)
 
 
-@pytest.mark.parametrize("task", TASKS, ids=lambda task: task.id)
-def test_the_rewritten_copies_behave_like_the_code(task):
+@pytest.fixture(scope="module")
+def behaviour():
+    """Run the hidden tests on each version and on its copy, several at a time."""
     box = Process()
-    for version in ("good", "bad"):
-        change = task.change(version)
-        copy = rewritten(change)
-        assert copy.files[task.file] != change.files[task.file]
-        expected = box.run(change, task.hidden_test).outcome
-        assert box.run(copy, task.hidden_test).outcome == expected, copy.files[task.file].decode()
+
+    def look(task):
+        found = []
+        for version in ("good", "bad"):
+            change = task.change(version)
+            copy = rewritten(change)
+            outcomes = [box.run(c, task.hidden_test).outcome for c in (change, copy)]
+            found.append((change.files[task.file], copy.files[task.file], *outcomes))
+        return found
+
+    with ThreadPoolExecutor(8) as pool:
+        return dict(zip((task.id for task in TASKS), pool.map(look, TASKS), strict=True))
+
+
+@pytest.mark.parametrize("task", TASKS, ids=lambda task: task.id)
+def test_the_rewritten_copies_behave_like_the_code(task, behaviour):
+    for code, copy, expected, outcome in behaviour[task.id]:
+        assert copy != code
+        assert outcome == expected, copy.decode()
 
 
 def test_the_copies_keep_the_names_that_others_see():
