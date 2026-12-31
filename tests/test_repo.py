@@ -115,6 +115,42 @@ def test_moved_new_and_odd_files_are_found(folder, git):
 
 
 @pytest.mark.parametrize(
+    ("header", "encoding", "expected_name"),
+    [
+        pytest.param("# -*- coding: latin-1 -*-\n", "latin-1", "Müller", id="latin-1"),
+        pytest.param(
+            "#!/usr/bin/env python3\n# coding: latin-1\n",
+            "latin-1",
+            "Müller",
+            id="second-line",
+        ),
+        pytest.param("", "utf-8-sig", "Müller", id="utf-8-bom"),
+        pytest.param("# coding: unknown\n", "latin-1", "M�ller", id="unknown-encoding"),
+        pytest.param("# coding: ascii\n", "utf-8", "Müller", id="wrong-encoding"),
+        pytest.param("# coding: latin-1\n", "utf-8-sig", "Müller", id="conflicting-bom"),
+        pytest.param("", "latin-1", "M�ller", id="no-declaration"),
+    ],
+)
+def test_review_decodes_python_source_and_keeps_the_bytes(
+    tmp_path, git, header, encoding, expected_name
+):
+    before = (header + 'NAME = "Müller"\n').encode(encoding)
+    after = (header + 'NAME = "Müller Jr."\n').replace("\n", "\r\n").encode(encoding)
+    write(tmp_path, {"names.py": before})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    write(tmp_path, {"names.py": after})
+
+    (change,), left_out = repo.changes(tmp_path, "HEAD")
+
+    assert left_out == []
+    assert change.before == header + f'NAME = "{expected_name}"\n'
+    assert change.after == header + f'NAME = "{expected_name} Jr."\n'
+    assert change.before_files["names.py"] == before
+    assert change.files["names.py"] == after
+
+
+@pytest.mark.parametrize(
     ("name", "files", "module"),
     [
         ("tool.py", [], "tool"),
