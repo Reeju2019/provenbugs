@@ -545,6 +545,10 @@ def _use_settings(options) -> None:
             "name a model, such as ollama:qwen3.5:4b, or set model in [tool.provenbugs] "
             "of pyproject.toml"
         )
+    # A branch under review must not choose a comparison that hides its own commits.
+    suggested = found.get("base")
+    if options.base is None and suggested and suggested != repo.default_base(options.repo):
+        raise ValueError("pyproject.toml changes the default comparison. Choose --base explicitly.")
     for name in ("image", "base", "timeout"):
         unused = name == "image" and (options.no_sandbox or options.requirements is not None)
         if getattr(options, name) is None and name in found and not unused:
