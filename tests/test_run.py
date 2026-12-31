@@ -581,29 +581,15 @@ def test_a_test_that_knows_only_how_the_code_looks_proves_nothing(reviewer):
         assert not any(proven(task, finding | {"tests": results}) for finding in findings)
 
 
-@pytest.fixture(scope="module")
-def behaviour():
-    """Run the hidden tests on each version and on its copy, several at a time."""
-    box = Process()
-
-    def look(task):
-        found = []
-        for version in ("good", "bad"):
-            change = task.change(version)
-            copy = rewritten(change)
-            outcomes = [box.run(c, task.hidden_test).outcome for c in (change, copy)]
-            found.append((change.files[task.file], copy.files[task.file], *outcomes))
-        return found
-
-    with ThreadPoolExecutor(8) as pool:
-        return dict(zip((task.id for task in TASKS), pool.map(look, TASKS), strict=True))
-
-
 @pytest.mark.parametrize("task", TASKS, ids=lambda task: task.id)
-def test_the_rewritten_copies_behave_like_the_code(task, behaviour):
-    for code, copy, expected, outcome in behaviour[task.id]:
-        assert copy != code
-        assert outcome == expected, copy.decode()
+def test_the_rewritten_copies_behave_like_the_code(task):
+    box = Process()
+    for version in ("good", "bad"):
+        change = task.change(version)
+        copy = rewritten(change)
+        assert copy.files[task.file] != change.files[task.file]
+        expected = box.run(change, task.hidden_test).outcome
+        assert box.run(copy, task.hidden_test).outcome == expected, copy.files[task.file].decode()
 
 
 def test_the_copies_keep_the_names_that_others_see():
