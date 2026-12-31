@@ -167,7 +167,7 @@ def test_an_image_from_the_file_is_not_fetched(folder, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("base", ["HEAD", "topic"])
-def test_settings_cannot_hide_a_commit(folder, git, seen, capsys):  # noqa: F811
+def test_settings_cannot_hide_a_commit(folder, git, seen, capsys, base):  # noqa: F811
     git("switch", "-qc", "topic")
     keep(folder, f'[tool.provenbugs]\nbase = "{base}"\n')
     git("add", ".")
