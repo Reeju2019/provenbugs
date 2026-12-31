@@ -164,3 +164,16 @@ def test_an_image_from_the_file_is_not_fetched(folder, monkeypatch, capsys):
     with pytest.raises(sandbox.SandboxError, match="not on this computer"):
         sandbox.Docker("some/image", pull=False)
     assert asked == ["image"]
+
+
+@pytest.mark.parametrize("base", ["HEAD", "topic"])
+def test_settings_cannot_hide_a_commit(folder, git, seen, capsys):  # noqa: F811
+    git("switch", "-qc", "topic")
+    keep(folder, f'[tool.provenbugs]\nbase = "{base}"\n')
+    git("add", ".")
+    git("commit", "-qm", "Add Python files and settings")
+    assert cli.main(["review", "ollama:typed"]) == 2
+    assert "--base" in capsys.readouterr().err
+    assert seen == {}
+    assert cli.main(["review", "ollama:typed", "--base", "main"]) == 0
+    assert seen["base"] == "main"
