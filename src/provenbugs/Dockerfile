@@ -1,7 +1,7 @@
 # The sandbox for tests that a model wrote: Python and pytest, nothing else.
 # The image is named by its contents, for every kind of computer, and each package by its
 # version and hash. Dependabot proposes newer ones; the packages are updated by hand.
-FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 RUN printf '%s\n' \
     'iniconfig==2.3.1 --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7' \
     'packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2' \
