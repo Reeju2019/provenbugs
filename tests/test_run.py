@@ -556,7 +556,7 @@ def test_ctrl_c_during_a_review_names_the_files_left(monkeypatch, tmp_path, caps
         def review(self, change, pressed, box):
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli.repo, "changes", lambda *arguments: (changes, []))
+    monkeypatch.setattr(cli.repo, "changes", lambda *arguments: (changes, [], ""))
     monkeypatch.setattr(cli.reviewers, "create", lambda *args, **options: Interrupted())
     args = ["--no-sandbox", "review", "ollama:pretend", "--repo", str(tmp_path), "--base", "main"]
 

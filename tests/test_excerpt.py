@@ -120,7 +120,7 @@ def test_a_long_file_is_reviewed_in_part(tmp_path, git):  # noqa: F811
     git("add", ".")
     git("commit", "-qm", "Start")
     write(tmp_path, {"long.py": long_file("return n // 2")})
-    (change,), left_out = repo.changes(tmp_path, "main")
+    (change,), left_out, _ = repo.changes(tmp_path, "main")
     assert left_out == [] and change.shown
     question = reviewers.prompt(change)
     assert len(question) < repo.MAX_LETTERS * 2
@@ -136,7 +136,7 @@ def test_a_long_change_is_still_left_out(tmp_path, git):  # noqa: F811
     git("add", ".")
     git("commit", "-qm", "Start")
     write(tmp_path, {"long.py": long_file("return n").replace("value +", "value -")})
-    assert repo.changes(tmp_path, "main") == ([], ["long.py: too long for the model"])
+    assert repo.changes(tmp_path, "main") == ([], ["long.py: too long for the model"], "")
 
 
 def test_a_short_file_is_asked_about_as_before():

@@ -72,7 +72,7 @@ def review(
     Return 0 if there is nothing to say, 1 if there are findings, and 2 if a file was not reviewed.
     With the form "text", each finding is printed as soon as it is known.
     """
-    changes, left_out = repo.changes(folder, base, paths)
+    changes, left_out, not_reviewed = repo.changes(folder, base, paths)
     report = Report()
     for reason in left_out:
         report.leave_out(*reason.rpartition(": ")[::2])
@@ -90,14 +90,17 @@ def review(
     saved = []
     needs_packages = False
     if not changes and not left_out:
-        say(f"No Python file has changed since {one_line(base)}.")
+        if not_reviewed:
+            say(f"Nothing to review since {one_line(base)}: {not_reviewed}.")
+        else:
+            say(f"No Python file has changed since {one_line(base)}.")
     else:
         # What is left after Ctrl+C. Standard output may be for a program, so it gets nothing
         # that is not in its format.
         stream = sys.stdout if form == "text" else sys.stderr
         options = (show_all, save_tests, report, saved, say, note, stream)
         needs_packages = _look(changes, models, box, *options)
-        _say_summary(report, needs_packages, say)
+        _say_summary(report, needs_packages, say, not_reviewed)
     for path in saved:
         say(f"Saved test: {one_line(str(path))}")
     if sarif is not None:
@@ -271,7 +274,7 @@ def _found_before(findings: list[dict], file: str, finding: dict, name: str) -> 
     return None
 
 
-def _say_summary(report: Report, needs_packages: bool, say) -> None:
+def _say_summary(report: Report, needs_packages: bool, say, not_reviewed: str = "") -> None:
     shown = len(report.findings)
     if shown:
         say("A failing test can also expect the wrong thing. Read it before you change the code.")
@@ -288,6 +291,8 @@ def _say_summary(report: Report, needs_packages: bool, say) -> None:
     if report.only_moved:
         names = ", ".join(map(one_line, report.only_moved))
         say(f"Not asked, because the code only moved: {names}")
+    if not_reviewed:
+        say(f"Not reviewed: {not_reviewed}.")
     for entry in report.not_reviewed:
         say(f"Not reviewed: {one_line(entry['file'])}: {one_line(entry['reason'])}")
     if needs_packages:
