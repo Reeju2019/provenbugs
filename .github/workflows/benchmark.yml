@@ -71,7 +71,7 @@ jobs:
         run: cat "results/$NAME.jsonl"; tail -n 20 ollama.log
       - name: Show the scores
         run: provenbugs --only "$TASKS" report "results/$NAME.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-${{ env.NAME }}-${{ strategy.job-index }}
