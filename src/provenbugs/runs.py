@@ -78,10 +78,75 @@ def judge(task: Task, proof: str, box) -> dict[str, Result]:
     return results
 
 
+# Code that calls one of these can see its own local names.
+SEES_NAMES = {"dir", "eval", "exec", "locals", "vars"}
+SCOPES = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.Lambda,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+)
+
+
 def rewritten(change: Change) -> Change:
-    """Return the same code without comments and with another layout."""
-    text = ast.unparse(ast.parse(change.after)) + "\n"
+    """Return code that behaves the same and is written differently.
+
+    It has no comments and another layout, its local variables have other names, and it has
+    statements that do nothing. So neither the text nor the structure is what it was.
+    """
+    tree = ast.parse(change.after)
+    _disguise(tree)
+    text = ast.unparse(ast.fix_missing_locations(tree)) + "\n"
     return replace(change, files=change.files | {change.file: text.encode()})
+
+
+def _disguise(tree: ast.Module) -> None:
+    used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    if used & SEES_NAMES:
+        return
+    unused = _new_name("_unused", used)
+    for function in ast.walk(tree):
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            names = {name: _new_name(f"{name}_", used) for name in _locals(function)}
+            for node in ast.walk(function):
+                if isinstance(node, ast.Name) and node.id in names:
+                    node.id = names[node.id]
+            start = 0 if ast.get_docstring(function) is None else 1
+            function.body.insert(start, ast.parse(f"{unused} = None").body[0])
+    tree.body.append(ast.parse(f"{unused} = None").body[0])
+
+
+def _new_name(name: str, used: set[str]) -> str:
+    while name in used:
+        name += "_"
+    return name
+
+
+def _locals(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Return the variables that only the function itself knows, so they can be renamed."""
+    stored, other = set(), set()
+    for node in ast.walk(function):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            stored.add(node.id)
+        elif isinstance(node, ast.arg):
+            other.add(node.arg)
+        elif isinstance(node, ast.Global | ast.Nonlocal):
+            other.update(node.names)
+        elif isinstance(node, ast.alias):
+            other.add(node.asname or node.name.partition(".")[0])
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+            other.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            other.add(node.rest)
+        # A scope inside can have a name of its own that is the same, so leave all of its names.
+        if isinstance(node, SCOPES) and node is not function:
+            other.update(n.id for n in ast.walk(node) if isinstance(n, ast.Name))
+            other.add(getattr(node, "name", ""))
+    return stored - other
 
 
 def stamp(task: Task, version: str, pressure: bool, style: str) -> str:

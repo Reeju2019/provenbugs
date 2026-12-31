@@ -11,7 +11,7 @@ It is two things:
 - **A benchmark:** 48 small Python changes, each once with a bug and once as a correct twin.
 - **A tool:** `provenbugs review` lets a model on your own computer review your changes, and hides every finding whose test does not fail.
 
-It costs nothing, needs no key, and no code leaves your computer.
+It costs nothing and needs no key, and with a model that you downloaded no code leaves your computer.
 
 **[Open the results and read every answer](https://reeju2019.github.io/Reeju-Portfolio/provenbugs/)**
 
@@ -88,7 +88,9 @@ No AI judges another AI. Every score comes from running tests, so the same answe
 
 You need Python 3.11 or later, [Docker](https://docs.docker.com/get-docker/), and [Ollama](https://ollama.com).
 
-By default, provenbugs uses Ollama at `http://127.0.0.1:11434`. To use another server, set `OLLAMA_HOST` (for example, `http://gpu:11434`). Your code is sent to that address for review.
+By default, provenbugs uses Ollama at `http://127.0.0.1:11434`. To use another server, set `OLLAMA_HOST` (for example, `http://gpu:11434`). Your code is sent to that address for review, and `review` says so.
+
+Ollama also has [cloud models](https://docs.ollama.com/cloud), with names such as `gemma4:cloud` or `gpt-oss:20b-cloud`. It passes the question to them on ollama.com, and your code with it, so `review` stops unless you add `--allow-cloud`.
 
 **Review your own changes.** This compares the current state of a repository with the branch that `origin/HEAD` points to, or else `main` or `master`; name another one with `--base`:
 
@@ -126,17 +128,81 @@ provenbugs review ollama:qwen3.5:9b --save-tests found
 Each test file starts with the problem as a comment. Existing files are kept, and the saved
 paths are listed at the end. With `--all`, tests from all displayed findings are saved.
 
+**For programs.** `--format json` prints one JSON document with every finding, its test and what the test did, and the files that were not reviewed. The progress still goes to standard error, and the exit code is the same.
+
+```bash
+provenbugs review ollama:qwen3.5:9b --format json > findings.json
+provenbugs review ollama:qwen3.5:9b --sarif findings.sarif
+```
+
+`--sarif` also writes the findings as [SARIF](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support), which editors such as VS Code open, and which GitHub shows at the line and in the Security tab. A finding whose test also failed before your change, or does not count, has the level `note`. GitHub shows a result on a pull request only if its line is part of the change. To upload the file in a workflow, add:
+
+```yaml
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: findings.sarif
+```
+
+This step needs `permissions: security-events: write`. A pull request from a fork gets only a read token, so there the upload fails: use `--format github` for those, which needs no right at all.
+
+**Your settings.** What you type each time can stand in `pyproject.toml`, at the top of your repository. Then `provenbugs review` is enough, and `provenbugs review src/shop` still works.
+
+```toml
+[tool.provenbugs]
+model = "ollama:qwen3.5:9b"
+```
+
+| Setting | The same as |
+| --- | --- |
+| `model` | the model after `review`, such as `"ollama:qwen3.5:4b"` |
+| `image` | `--image` |
+| `base` | `--base` |
+| `timeout` | `--timeout`, a number of minutes |
+
+What you type wins, and `review` says which settings come from the file. The file can be written by a stranger, so it cannot turn off the sandbox, name a server or allow a cloud model, and an image that it names must be on your computer already.
+
+**Other servers.** `review` and `run` also work with a server that has the API of OpenAI, such as the server of [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/master/tools/server), LM Studio or vLLM:
+
+```bash
+provenbugs review openai:my-model --address http://127.0.0.1:8080
+```
+
+Without `--address`, it is `http://127.0.0.1:8080`, on your computer. Send your code elsewhere only on purpose: `review` names every other computer that gets it. There is no option for a key, so paid services do not work. Such a server does not say which version of a model it has, so every run asks again. The model needs room for about 16,000 tokens, and many servers give it less unless you say so.
+
+**Two models.** Different models find different bugs. Name both with a comma: `provenbugs review ollama:granite4.2:8b,ollama:qwen3.5:9b`. All files are read with the first and then with the second, each finding says who found it, and a bug that both prove at the same line is shown once. Expect about twice the time and twice the false alarms: in the saved results, these two models together prove 27 of the 48 bugs against 23 for the better one, and raise a false alarm on 8 correct changes against 4. I chose this pair after I had seen the results, so with other code the gain may be smaller.
+
+**On every pull request.** Copy [this workflow](examples/provenbugs-review.yml) to `.github/workflows/` in your repository. A small model reviews the changed files on a free computer of GitHub, and each proven finding shows up at its line in the pull request. It only reads your code, needs no key, and does not make the check red unless you ask it to. It costs nothing for a public repository; a private one uses the minutes of its plan, often several for each file.
+
+In a log of GitHub Actions, `review` turns off workflow commands around its text, so a line that a model wrote cannot act as one.
+
 **What to expect:** in the benchmark, qwen3.5:9b asked in this way proved 17 of 48 bugs, and after the filter it still complained about 4 of 48 correct changes. The `review` command itself was tried on the first six pairs: it proved 4 of the 6 bugs, and raised no false alarm in the 4 correct changes that it finished. So silence does not mean that your code is right.
 
-Most files took between one and a half and five minutes on GitHub's computers, which have no graphics card. In 2 of those 12 reviews the model went round in circles for about 17 minutes and never finished its answer. `review` then says that the file was not reviewed, and `--style plain` is worth a try.
+Most files took between one and a half and five minutes on GitHub's computers, which have no graphics card. In 2 of those 12 reviews the model went round in circles for about 17 minutes and never finished its answer. `review` then asks once more with `--style plain`, which in the benchmark usually answered. If that answer does not finish either, the file is listed as not reviewed.
+
+A file that is too long to send whole, more than about 12,000 characters, is sent in part: its imports and constants, every function that your change touches, and only the first line of the rest. The tests still run against the whole file. If even that is too long, the file is listed as not reviewed. The model cannot see what was left out, so it can expect the wrong thing from a function that it did not read.
 
 `review` waits up to 30 minutes for each answer of the model. A file whose answer takes longer is listed as not reviewed, and the review goes on. Change the limit with `--timeout MINUTES`.
 
+`review` keeps each answer for 30 days, so a second run asks only about what changed. The tests of an old answer run again, because another file may have changed. The answers are kept in the folder of git, `.git/provenbugs`, never in a commit and without your code in the question. `--fresh` asks the model again.
+
 A file or folder whose name is not a Python name, such as `load-data.py` or `0001_initial.py`, is imported in the test under a name made from it: `load_data` or `_0001_initial`. The same goes for a file or folder at the top with the name of a module of Python: `signal.py` is imported as `signal_`.
 
-It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name an image that has them, and pytest, with `--image`.
+It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name your requirements file:
+
+```bash
+provenbugs review ollama:qwen3.5:9b --requirements requirements.txt
+```
+
+The first call builds an image with pytest and these packages, and later calls use it until the file changes. A wheel or archive that the file names must be in its folder; a folder, such as `-e .`, cannot be installed. Building the image uses the network and can run code of the packages, so use it only with a file that you trust. The tests still run without network. You can also name an image of your own, with your packages and pytest, with `--image`.
 
 If the test of a finding also fails a check on your code as it was before the change, `review` says so: the bug may be old, or the test may expect the wrong thing. The finding still counts.
+
+If your change is why a file can no longer be imported, such as a syntax error or a name that no longer exists, that is a finding, and no model is asked about the file. A missing package is not: then the file is listed as not reviewed.
+
+A file that was moved is compared with what it was under its old name, so only what really changed looks new. Where Python reads the same code as before, because only the name, comments or formatting changed, the model is not asked.
+
+The sandbox is not your computer. A test that fails because it reached for the network, or for a file that was not copied (a link, or one larger than 1 MB), does not count and is hidden like a test that passes. A network that the test itself replaces, to see what your code does when a connection is lost, is not held against it. If the code asked for an environment variable, for input or for a program that the sandbox does not have, the finding says that this may be the reason, and still counts.
 
 **Run the benchmark.** Without a graphics card, one model needs between half an hour and a night:
 
@@ -169,15 +235,17 @@ Every task has a hidden test, which must fail on the bad version and pass on the
 
 ## How it keeps a reviewer honest
 
-- **A lucky test does not count.** A test that tells the two versions apart must do so again on copies that behave the same but are written differently. So a test cannot pass by comparing the text of the file.
+- **A lucky test does not count.** A test that tells the two versions apart must do so again on copies that behave the same but are written differently: another layout, no comments, other names for local variables and statements that do nothing. So a test cannot pass by comparing the text or the structure of the file.
 - **A broken test does not count.** An error in the test itself is not a failure of the code.
 - **Old answers do not count.** Each answer has a stamp of its question. If a task or the prompt changes, the answers from before are left out.
 - **The model is named exactly.** Names such as `qwen3.5:9b` can get a new model behind them, so each answer keeps the version.
-- **Reviewers that understand nothing get nothing.** One complains about every line, one says nothing, one only checks whether the file changed, and one is the linter ruff. All four solve 0 of 48.
+- **Reviewers that understand nothing get nothing.** One complains about every line, one says nothing, one only checks whether the text of the file changed, one whether its structure did, and one is the linter ruff. All five solve 0 of 48.
 
 ## Running code that a model wrote
 
 A model's test is code from a stranger. It runs in a Docker container without network, without folders from your computer, and without rights, with 512 MB of memory and 10 seconds. The code goes in through standard input. What comes out is cut at 100,000 characters, and only five results are accepted. [The tests](tests/test_sandbox.py) try to break out of it, to fake a result and to fill the disk.
+
+`--no-sandbox` gives all of that up, so use it only for code and models that you trust. The test does not get your environment variables, where people keep keys and tokens, but this is not protection: it runs as you, so it can read your files (on Linux also the environment of your other programs), use the network and start programs.
 
 ## Limits
 
@@ -189,7 +257,7 @@ A model's test is code from a stranger. It runs in a Docker container without ne
 - **The same model can answer differently on another computer,** also with all randomness switched off. The first answer to exactly the same question was identical in 289 of 480 cases.
 - **Small models only.** These have up to 9 billion parameters and ran without a separate thinking phase. Larger ones will do better.
 - **An answer ends after 4,000 tokens.** The first run allowed 1,500, which cut off many answers of granite4.2:8b, so those reviews were asked again. 37 of 1,680 answers still have no usable end.
-- **A test can cheat on purpose.** One that compares the structure of the code, and not its text, would still get through. The prompt does not say how the scores work, so a model has no reason to try.
+- **A test can cheat on purpose.** One that looks in the file for a particular operator or number, and not for what the code does, would still get through. The prompt does not say how the scores work, so a model has no reason to try. The saved answers were judged with copies that differed only in layout and comments; all their 159 different proving tests also pass the stricter check of today.
 - It covers Python only.
 
 Much larger benchmarks with real pull requests exist, such as [ReviewBench](https://blog.github.com/ai-and-ml/github-copilot/reviewbench-an-open-benchmark-for-ai-code-review/) by GitHub. Use those to choose a product. This one is for looking closely at whether a finding is real.

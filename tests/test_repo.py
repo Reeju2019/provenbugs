@@ -98,7 +98,8 @@ def test_the_files_from_before_the_change(folder, git):
     git("mv", "src/maths/half.py", "src/maths/part.py")
     write(folder, {"new.py": "x = 1\n", "test_half.py": "x = 2\n"})
     (new, part), _ = repo.changes(folder, "main")
-    assert new.before == part.before == ""
+    assert new.before == ""
+    assert part.before == NEW and part.moved_from.file == "src/maths/half.py"
     assert sorted(new.before_files) == ["long.py", "notes.txt", "src/maths/half.py", "test_half.py"]
     assert new.before_files["test_half.py"] == b""
     assert new.before_files["src/maths/half.py"] == NEW.encode()
@@ -380,13 +381,13 @@ def test_a_file_name_cannot_give_commands_to_the_terminal(folder, review, capsys
     write(folder, {"half.py": NEW, "half #\x1b[2J.py": NEW})
     assert review("--all") == 2
     text = "".join(capsys.readouterr())
-    assert "Reviewing half #�[2J.py ..." in text
+    assert "Reviewing 1 of 3: half #�[2J.py ..." in text
     assert "half #�[2J.py:2: Loses the rest." in text
     assert "\x1b" not in text
 
 
 def test_an_error_cannot_give_commands_to_the_terminal(folder, review, capsys):
-    write(folder, {"src/maths/half.py": 'raise OSError("\\x1b[2J\\nother.py:1: Fine.")\n'})
+    write(folder, {"other/half.py": 'raise OSError("\\x1b[2J\\nother.py:1: Fine.")\n'})
     assert review() == 2
     text = capsys.readouterr().out
     assert "half.py: cannot be imported in the sandbox (OSError: �[2J other.py:1: Fine.)" in text
@@ -424,13 +425,13 @@ CALL = "from maths import half\nassert half(5) == 2.5"
         # It brings it in through another file, which was changed or removed.
         (
             {"maths.py": "from n import TWO\n", "n.py": "TWO = 2\n"},
-            {"maths.py": "from n import TWO  # same\n", "n.py": "TWO = 3\n"},
+            {"maths.py": "from n import TWO\nNEW = 1\n", "n.py": "TWO = 3\n"},
             "from maths import TWO\nassert TWO == 2",
             None,
         ),
         (
             {"maths.py": "import os\nOLD = os.path.exists('old.txt')\n", "old.txt": "x"},
-            {"maths.py": "import os\nOLD = os.path.exists('old.txt')  # same\n", "old.txt": None},
+            {"maths.py": "import os\nOLD = os.path.exists('old.txt')\nNEW = 1\n", "old.txt": None},
             "from maths import OLD\nassert OLD",
             None,
         ),
@@ -740,3 +741,279 @@ def test_timeout_is_only_marked_when_the_old_test_also_times_out(capsys, previou
     change = Change("", "", "maths.py", OLD, NEW, {})
     cli._say_if_old(change, CALL, Box(), sandbox.Result("timeout"))
     assert ("also fails without your change" in capsys.readouterr().out) == (previous == "timeout")
+
+
+def test_a_repeated_test_and_a_made_up_line(folder, git, monkeypatch, capsys):
+    git("rm", "-qf", "long.py")
+
+    class Repeater:
+        def review(self, change, pressure, box):
+            test = START + "2.5"
+            return reviewers.Review(
+                [
+                    {"line": 999, "problem": "Made up.", "proof": test},
+                    {"line": 2, "problem": "The same again.", "proof": test + "  \n\n"},
+                    {"line": -3, "problem": "No test.", "proof": ""},
+                    {"line": 0, "problem": "No test either.", "proof": ""},
+                ]
+            )
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Repeater())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(folder)]
+    destination = folder / "found"
+    assert cli.main([*command, "--save-tests", str(destination)]) == 1
+    text = capsys.readouterr().out
+    assert "src/maths/half.py: Made up." in text
+    assert "999" not in text and "The same again." not in text
+    assert "Findings: 1. Hidden, because their own test does not fail: 2." in text
+    assert [path.name for path in destination.iterdir()] == ["test_half_no_line.py"]
+    # Two findings without a test are not known to be the same.
+    assert cli.main([*command, "--all"]) == 1
+    text = capsys.readouterr().out
+    assert "src/maths/half.py: No test." in text and "src/maths/half.py: No test either." in text
+    assert "Findings: 3." in text
+
+
+@pytest.mark.parametrize(
+    ("after", "asked"),
+    [
+        (OLD.replace("\n", "\r\n"), False),
+        ("# Halve.\ndef half( n ):\n\n    return n/2  # exactly\n", False),
+        (None, False),
+        ('def half(n):\n    """Halve."""\n    return n / 2\n', True),
+        ("# Halve.\n" + OLD.replace("/ 2", "/ 4"), True),
+        # Python cannot read it, so nothing says that the code is the same.
+        (OLD + "(\n", True),
+    ],
+)
+def test_only_a_change_of_the_code_is_asked(tmp_path, git, monkeypatch, capsys, after, asked):
+    # Git on Windows would else turn the line endings back, and nothing would have changed.
+    git("config", "core.autocrlf", "false")
+    write(tmp_path, {"half.py": OLD})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    if after is None:
+        # Only the permission of the file changes. Windows keeps it in the index alone.
+        git("switch", "-qc", "topic")
+        (tmp_path / "half.py").chmod(0o755)
+        git("update-index", "--chmod=+x", "half.py")
+        git("commit", "-qm", "Make it executable")
+    else:
+        write(tmp_path, {"half.py": after})
+    seen = []
+
+    class Reviewer:
+        def review(self, change, pressure, box):
+            seen.append(change.file)
+            return reviewers.Review()
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Reviewer())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    status = cli.main(command)
+    text = capsys.readouterr().out
+    note = "Not asked, because only comments or formatting changed: half.py"
+    assert (note in text) != asked
+    if not asked:
+        assert seen == [] and status == 0
+
+
+def test_a_failure_that_only_the_sandbox_causes_is_not_shown(tmp_path, git, monkeypatch, capsys):
+    write(tmp_path, {"rows.csv": b"1\n" * repo.MAX_FILE, "shop.py": "x = 1\n"})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    count = "def count():\n    return len(open('rows.csv').readlines())\n"
+    write(tmp_path, {"shop.py": count + "def url():\n    import os\n    return os.environ['U']\n"})
+
+    (change,), _ = repo.changes(tmp_path, "main")
+    assert change.missing == ("rows.csv",)
+
+    class Reviewer:
+        def review(self, change, pressure, box):
+            return reviewers.Review(
+                [
+                    {
+                        "line": 2,
+                        "problem": "Data.",
+                        "proof": "from shop import count\nassert count()",
+                    },
+                    {
+                        "line": 5,
+                        "problem": "Setting.",
+                        "proof": "from shop import url\nassert url()",
+                    },
+                ]
+            )
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Reviewer())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == 1
+    text = capsys.readouterr().out
+    assert "Data." not in text and "Setting." in text
+    assert "The sandbox may be the reason: it does not have your environment variable U." in text
+    assert "Findings: 1. Hidden, because only the sandbox stops their test: 1." in text
+    assert cli.main([*command, "--all"]) == 1
+    text = capsys.readouterr().out
+    assert "This does not count: rows.csv is not in the sandbox" in text
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "said"),
+    [
+        ("x = 1\n", "def f()\n    pass\n", "a.py:1: This change breaks the import: SyntaxError:"),
+        ("x = 1\n", "x = 1\ny = nope\n", "This change breaks the import: NameError:"),
+        # A module or name of the project that the change removed or never had.
+        (
+            "x = 1\n",
+            "from shop.gone import x\n",
+            "This change breaks the import: ModuleNotFoundError",
+        ),
+        ("x = 1\n", "from shop import nope\n", "This change breaks the import: ImportError:"),
+        # It was broken before.
+        ("y = nope\n", "y = nope\nx = 1\n", None),
+        # A package that the change starts to use is not a bug in the code.
+        ("x = 1\n", "import no_such_package\n", None),
+        # The sandbox imports from a folder of its own.
+        ("x = 1\n", "from . import shop\n", None),
+        ("x = 1\n", "import os\nx = os.environ['NOT_SET_ANYWHERE']\n", None),
+        # A new file: only what no package and no setting can repair.
+        (None, "def f(:\n", "a.py:1: This change breaks the import: SyntaxError:"),
+        (None, "y = nope\n", None),
+    ],
+)
+def test_a_change_that_breaks_the_import(tmp_path, git, monkeypatch, capsys, before, after, said):
+    write(tmp_path, {"shop/__init__.py": ""} | ({} if before is None else {"a.py": before}))
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    write(tmp_path, {"a.py": after})
+
+    class Unused:
+        def review(self, change, pressure, box):
+            raise AssertionError("a file that cannot be imported needs no model")
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Unused())
+    found = tmp_path / "found"
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    status = cli.main([*command, "--save-tests", str(found)])
+    text = capsys.readouterr().out
+    if said:
+        assert status == 1
+        assert said in text and "Findings: 1." in text
+        assert "code/shop" not in text
+        (saved,) = found.iterdir()
+        (change,), _ = repo.changes(tmp_path, "main", [tmp_path / "a.py"])
+        assert sandbox.Process().run(change, saved.read_text()).outcome != "pass"
+    else:
+        assert status == 2
+        assert "breaks the import" not in text
+        assert "Not reviewed: a.py: cannot be imported in the sandbox" in text
+        assert ("--image" in text) == after.startswith("import no_such")
+
+
+FUNCTIONS = [f"def half_{n}(number):\n    return number / 2\n\n\n" for n in range(400)]
+# Longer than the model can read, and short enough for it.
+LONG, SHORT = "".join(FUNCTIONS), "".join(FUNCTIONS[:8])
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "lines"),
+    [
+        (LONG, LONG, set()),
+        (LONG, "# Moved.\n" + LONG, set()),
+        (SHORT, SHORT.replace("number / 2", "number // 2", 1), {2}),
+    ],
+)
+def test_a_moved_file_is_compared_with_what_it_was(tmp_path, git, before, after, lines):
+    write(tmp_path, {"a.py": before})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    (tmp_path / "shop").mkdir()
+    git("mv", "a.py", "shop/a.py")
+    write(tmp_path, {"shop/a.py": after})
+    # Renames are found also where git is told not to look for them.
+    git("config", "diff.renames", "false")
+    (change,), left_out = repo.changes(tmp_path, "main")
+    assert left_out == []
+    assert change.before == before
+    assert change.added_lines == ({1} if after.startswith("#") else lines)
+    assert change.moved_from.file == "a.py"
+    assert change.same_code == (not lines)
+    assert change.before_files["shop/a.py"] == change.before_files["a.py"] == before.encode()
+
+
+def test_a_bug_in_a_moved_file_from_before_is_marked(tmp_path, git, monkeypatch, capsys):
+    old = "def half(n):\n    return n // 2\n\n\ndef keep(n):\n    return n\n" * 3
+    write(tmp_path, {"a.py": old, "b.py": old.replace("half", "third")})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    git("mv", "a.py", "c.py")
+    write(tmp_path, {"c.py": old + "\n\nNEW = 1\n"})
+    git("mv", "b.py", "d.py")
+
+    class Reviewer:
+        def review(self, change, pressure, box):
+            proof = "from c import half\nassert half(5) == 2.5"
+            return reviewers.Review([{"line": 2, "problem": "Rounds.", "proof": proof}])
+
+    monkeypatch.setattr(reviewers, "create", lambda *_, **__: Reviewer())
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == 1
+    text = capsys.readouterr().out
+    assert "This test also fails without your change" in text
+    assert "Not asked, because the code only moved: d.py" in text
+
+
+def test_a_move_that_breaks_the_import_is_a_finding(tmp_path, git, capsys):
+    write(tmp_path, {"helper.py": "X = 1\n", "a.py": "import helper\n" + SHORT})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    (tmp_path / "shop").mkdir()
+    git("mv", "a.py", "shop/a.py")
+    git("mv", "helper.py", "shop/__init__.py")
+    command = ["--no-sandbox", "review", "silent", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == 1
+    assert (
+        "shop/a.py: This change breaks the import: ModuleNotFoundError" in capsys.readouterr().out
+    )
+
+
+def test_the_files_are_counted_without_those_that_are_not_asked(tmp_path, git, capsys):
+    write(tmp_path, {"a.py": "x = 1\n", "b.py": "x = 1\n", "c.py": "x = 1\n"})
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    write(tmp_path, {"a.py": "x = 2\n", "b.py": "x = 1  # same\n", "c.py": "x = 3\n"})
+    command = ["--no-sandbox", "review", "silent", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == 0
+    assert capsys.readouterr().err == "Reviewing 1 of 2: a.py ...\nReviewing 2 of 2: c.py ...\n"
+
+
+@pytest.mark.parametrize(
+    ("errors", "status", "said"),
+    [
+        (["unusable answer", ""], 0, "Files reviewed: 1."),
+        (["unusable answer", "unusable answer"], 2, "also not with --style plain"),
+    ],
+)
+def test_an_unfinished_answer_is_asked_again_in_plain(
+    tmp_path, git, monkeypatch, capsys, errors, status, said
+):
+    git("commit", "-qm", "Start", "--allow-empty")
+    write(tmp_path, {"a.py": "x = 1\n"})
+    answers = iter(errors)
+
+    def ask(self, change, pressure, box):
+        return reviewers.Review(error=next(answers))
+
+    monkeypatch.setattr(reviewers.Ollama, "review", ask)
+    monkeypatch.setattr(reviewers.Ollama, "_entry", lambda self: {})
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "main"]
+    assert cli.main(command) == status
+    captured = capsys.readouterr()
+    assert captured.err.count("Asking again with --style plain") == 1
+    assert said in captured.out
+    assert list(answers) == []
+
+
+def test_plain_is_not_asked_twice():
+    assert reviewers.Ollama("any").plain() is None
+    other = reviewers.Ollama("any", "steps").plain()
+    assert (other.style, other.name, other.model) == ("plain", "any", "any")

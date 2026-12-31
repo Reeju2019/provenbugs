@@ -5,6 +5,18 @@ import statistics
 from .score import Comparison, Pair, Rate, Score, compare, holm, near_bug, pairs, proven, score
 from .tasks import Task
 
+# Short names of the weaknesses that the security pairs have, from cwe.mitre.org.
+WEAKNESSES = {
+    22: "Path traversal",
+    79: "Cross-site scripting",
+    89: "SQL injection",
+    347: "Improper verification of a signature",
+    532: "Sensitive information in a log file",
+    639: "Authorization bypass through a user-controlled key",
+    640: "Weak password recovery",
+    863: "Incorrect authorization",
+}
+
 HEAD = "| Reviewer | Solved | Bug proven | False alarms | Bug located | Unreadable |"
 LINE = "| --- | --- | --- | --- | --- | --- |"
 
@@ -25,6 +37,7 @@ def report(tasks: list[Task], records: list[dict]) -> str:
         parts += [_filter(plain, kept), _reasons(tasks, normal, models)]
         parts += [_claims(tasks, normal, claimed), _kinds(tasks, plain, models)]
         parts += [_bugs(tasks, plain, models), _runs(normal, models)]
+        parts += [_weaknesses(tasks, plain, claimed, models)]
     return "\n\n".join(part for part in parts if part) + "\n"
 
 
@@ -246,6 +259,44 @@ def _bugs(tasks: list[Task], plain: dict, models: list[str]) -> str:
             result = marks(pair)
             cells.append(symbols[result["bad"]] + twins[result["good"]])
         lines.append(f"| {task.id} | {' | '.join(cells)} |")
+    return "\n".join(lines)
+
+
+def weakness_link(number: int) -> str:
+    return f"https://cwe.mitre.org/data/definitions/{number}.html"
+
+
+def _weaknesses(tasks: list[Task], plain: dict, claimed: dict, models: list[str]) -> str:
+    """Show for each security pair which weakness it is and who proved its bug."""
+    pairs_of_security = [task for task in tasks if task.cwe]
+    if not pairs_of_security:
+        return ""
+    lines = [
+        "## Security bugs by weakness",
+        "",
+        "Each pair with its number in the [Common Weakness Enumeration](https://cwe.mitre.org/).",
+        "* = only in the run where the description falsely said that the change was approved.",
+        "",
+        "| Task | Weakness | Proven by |",
+        "| --- | --- | --- |",
+    ]
+    for task in pairs_of_security:
+        # The runs with a false claim asked only about the version with the bug.
+        told = {
+            name
+            for name, reviews in claimed.items()
+            for r in reviews
+            if r["task"] == task.id and any(proven(task, f) for f in r["findings"])
+        }
+        name = WEAKNESSES.get(task.cwe, "")
+        link = f"[CWE-{task.cwe}]({weakness_link(task.cwe)}) {name}".rstrip()
+        found = []
+        for name in models:
+            if task.id in plain[name] and plain[name][task.id].proven:
+                found.append(name)
+            elif name in told:
+                found.append(f"{name} *")
+        lines.append(f"| {task.id} | {link} | {', '.join(found) or 'no reviewer'} |")
     return "\n".join(lines)
 
 

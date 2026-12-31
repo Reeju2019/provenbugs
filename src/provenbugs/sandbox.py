@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import secrets
 import subprocess
 import sys
@@ -17,6 +18,22 @@ SECONDS = 10
 # More than Docker ever needs to start and stop a container.
 PATIENCE = 60
 LIMIT = 100_000
+# Without Docker, a test gets only the variables that Python needs to start and to behave the same.
+# People keep keys and tokens in the others.
+KEPT = (
+    "DYLD_LIBRARY_PATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LD_LIBRARY_PATH",
+    # No secret, and without it code that starts a program would fail only here.
+    "PATH",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "TZ",
+)
 
 # A test can also "pass", or be "invalid" when it is broken itself.
 FAILED = {"assert", "crash", "timeout"}
@@ -25,11 +42,19 @@ OUTCOMES = FAILED | {"pass", "invalid"}
 INSIDE = package_files("provenbugs").joinpath("inside.py").read_text(encoding="utf-8")
 
 
-class Result(NamedTuple):
-    """What a test said about the code, and why it did not pass."""
-
+class _Answer(NamedTuple):
     outcome: str
     detail: str = ""
+
+
+class Result(_Answer):
+    """What a test said about the code, and why it did not pass.
+
+    The benchmark saves only `outcome` and `detail`. `limit` says why the failure is the fault of
+    the sandbox and cannot count. `hint` says why it may be.
+    """
+
+    limit = hint = ""
 
     @property
     def failed(self) -> bool:
@@ -52,17 +77,24 @@ def _paths(change: Change) -> list[str]:
     return [str(folder), *paths]
 
 
-def _run(command: list[str], change: Change, test: str) -> Result:
+def _run(
+    command: list[str],
+    change: Change,
+    test: str,
+    env: dict[str, str] | None = None,
+    network: bool = False,
+) -> Result:
     job = {
+        "network": network,
+        "missing": change.missing,
         "files": {name: base64.b64encode(data).decode() for name, data in change.files.items()},
         "paths": _paths(change),
         "test": test,
         "seconds": SECONDS,
         "aliases": change.aliases,
     }
-    with subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    ) as process:
+    pipe = subprocess.PIPE
+    with subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=pipe, env=env) as process:
         # Read only so much, and only for so long, whatever comes out.
         timer = threading.Timer(SECONDS + PATIENCE, process.kill)
         timer.start()
@@ -86,6 +118,7 @@ def _run(command: list[str], change: Change, test: str) -> Result:
         if "error" in answer:
             raise SandboxError(answer["error"])
         result = Result(*answer["result"])
+        result.limit, result.hint = str(answer["limit"]), str(answer["hint"])
     except (ValueError, KeyError, TypeError):
         return Result("invalid", "The test stopped without a result.")
     return result if result.outcome in OUTCOMES else Result("invalid", "Unknown result.")
@@ -94,7 +127,8 @@ def _run(command: list[str], change: Change, test: str) -> Result:
 class Docker:
     """A container without network, folders or rights, with little memory and time."""
 
-    def __init__(self, image: str = IMAGE):
+    def __init__(self, image: str = IMAGE, *, pull: bool = True):
+        """Get the image ready. Without `pull`, it must be on this computer already."""
         self.image = image
         if image == IMAGE:
             recipe = package_files("provenbugs").joinpath("Dockerfile").read_bytes()
@@ -105,6 +139,10 @@ class Docker:
             except FileNotFoundError as error:
                 raise SandboxError("Docker is not installed. Install and start Docker.") from error
             if done.returncode:
+                if not pull:
+                    raise SandboxError(
+                        f"The Docker image {image} is not on this computer. Build or pull it first."
+                    )
                 self._prepare(["pull", image])
 
     def _prepare(self, command: list[str], data: bytes = b"") -> None:
@@ -144,7 +182,12 @@ class Docker:
 
 
 class Process:
-    """A plain Python process. It protects nothing: use it only for code you trust."""
+    """A plain Python process. It is not a sandbox: use it only for code you trust.
+
+    The test can still read your files, use the network and start programs.
+    """
 
     def run(self, change: Change, test: str) -> Result:
-        return _run([sys.executable, "-B", "-I", "-c", INSIDE], change, test)
+        env = {name: os.environ[name] for name in KEPT if name in os.environ}
+        command = [sys.executable, "-B", "-I", "-c", INSIDE]
+        return _run(command, change, test, env, network=True)
