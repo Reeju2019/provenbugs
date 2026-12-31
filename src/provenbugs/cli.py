@@ -13,8 +13,7 @@ from urllib.error import HTTPError
 from . import repo, reviewers
 from .report import report
 from .runs import current, read, run
-from .sandbox import IMAGE, Docker, Process, ReviewBox, SandboxError
-from .sandbox import IMAGE, Docker, Process, Result, SandboxError
+from .sandbox import IMAGE, Docker, Process, Result, ReviewBox, SandboxError
 from .site import site
 from .tasks import Change, Task, load
 
@@ -114,7 +113,7 @@ def review(
                 # The model wrote this, and can copy terminal commands from the code it reviews.
                 print(f"{file}:{finding['line']}: {one_line(finding['problem'])}")
                 if result.failed:
-                    _say_if_old(change, finding["proof"], box, result)
+                    _say_if_old(change, finding["proof"], timed, result)
                 reason = one_line(result.detail.partition("\n")[0])
                 print(f"  Its test {SAID[result.outcome]}{f' ({reason})' if reason else ''}:")
                 proof = finding["proof"].expandtabs(4).splitlines()
