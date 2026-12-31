@@ -1,8 +1,10 @@
 """Read the changes of your own repository from git."""
 
+import io
 import os
 import subprocess
 from dataclasses import replace
+import tokenize
 from pathlib import Path, PurePosixPath
 
 from .excerpt import shown_lines
@@ -214,7 +216,13 @@ def _is_test(name: str) -> bool:
 
 
 def _text(data: bytes) -> str:
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+        text = data.decode(encoding)
+    except (SyntaxError, LookupError, UnicodeError):
+        # Review even a file with an invalid encoding declaration.
+        text = data.decode("utf-8-sig", errors="replace")
+    return text.replace("\r\n", "\n")
 
 
 def git_path(folder: Path, name: str) -> Path:
