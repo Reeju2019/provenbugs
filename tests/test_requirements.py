@@ -11,7 +11,7 @@ from helpers import project
 from test_repo import git, write  # noqa: F401
 from test_sandbox import has_docker
 
-from provenbugs import cli, requirements
+from provenbugs import cli, requirements, reviewers
 from provenbugs.sandbox import Docker
 
 
@@ -115,7 +115,9 @@ def test_the_image_is_built_once_for_each_version(tmp_path, docker, capsys):
     assert requirements.image(path) != first
 
 
-def test_what_pip_said_is_shown(tmp_path, docker, git, capsys):  # noqa: F811
+def test_what_pip_said_is_shown(tmp_path, docker, git, capsys, monkeypatch):  # noqa: F811
+    # No test may need a model server to run.
+    monkeypatch.setattr(reviewers.Ollama, "_entry", lambda self: {})
     _, status = docker
     status["build"] = 1
     status["output"] = b"".join(f"line {n}\x1b[2J\n".encode() for n in range(49)) + b"##[error]x\n"
