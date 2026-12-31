@@ -141,7 +141,7 @@ def test_review_decodes_python_source_and_keeps_the_bytes(
     git("commit", "-qm", "Start")
     write(tmp_path, {"names.py": after})
 
-    (change,), left_out = repo.changes(tmp_path, "HEAD")
+    (change,), left_out, _ = repo.changes(tmp_path, "HEAD")
 
     assert left_out == []
     assert change.before == header + f'NAME = "{expected_name}"\n'
