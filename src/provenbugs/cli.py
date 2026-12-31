@@ -9,7 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 from threading import TIMEOUT_MAX
 from unicodedata import category
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from . import repo, reviewers
 from .report import report
@@ -97,6 +97,11 @@ def review(
                 left_out.append(f"{change.file}: {reason}")
                 continue
             except Exception as error:
+                # Let main report a transport failure or an unavailable Ollama model once.
+                if isinstance(error, URLError) or (
+                    isinstance(error, ValueError) and isinstance(error.__cause__, URLError)
+                ):
+                    raise
                 traceback.print_exc()
                 print("Please report this error on GitHub.", file=sys.stderr)
                 left_out.append(f"{change.file}: {type(error).__name__}: {one_line(str(error))}")
