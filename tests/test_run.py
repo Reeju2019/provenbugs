@@ -4,18 +4,19 @@ import json
 import socket
 import threading
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
 from pathlib import Path
 
 import pytest
-from helpers import TASKS, finding, record
+from helpers import TASKS, finding, project, record
 from test_repo import git  # noqa: F401
 
 from provenbugs import cli, reviewers, sandbox
-from provenbugs.runs import read, stamp
+from provenbugs.runs import judge, read, rewritten, stamp
 from provenbugs.sandbox import Process
-from provenbugs.score import Rate, pairs, score
+from provenbugs.score import Rate, pairs, proven, score
 from provenbugs.site import site
 from provenbugs.tasks import Change
 
@@ -24,19 +25,27 @@ PROOF = "from paging import last_page\nassert last_page(10, 10) == 1"
 
 
 def test_unexpected_review_error_leaves_out_only_that_file(monkeypatch, capsys, tmp_path):
-    change = Change("t", "d", "changed.py", "", "x = 1\\n", {"changed.py": b"x = 1\\n"})
+    changes = [
+        Change("t", "d", name, "", "x = 1\n", {name: b"x = 1\n"})
+        for name in ("first.py", "second.py")
+    ]
 
     class BrokenReviewer:
         def review(self, change, pressure, box):
-            raise RuntimeError("boom")
+            if change.file == "first.py":
+                raise RuntimeError("boom")
+            return reviewers.Review()
 
     class Box:
         def run(self, change, test):
             return type("Result", (), {"outcome": "pass"})()
 
-    monkeypatch.setattr(cli.repo, "changes", lambda *args: ([change], []))
-    assert cli.review(tmp_path, "main", BrokenReviewer(), Box(), False) == 2
-    assert "Not reviewed: changed.py: RuntimeError: boom" in capsys.readouterr().out
+    monkeypatch.setattr(cli.repo, "changes", lambda *args: (changes, [], ""))
+    assert cli.review(tmp_path, "main", [BrokenReviewer()], Box(), False) == 2
+    captured = capsys.readouterr()
+    assert "Files reviewed: 1. Findings: 0." in captured.out
+    assert "Not reviewed: first.py: RuntimeError: boom" in captured.out
+    assert "Traceback" in captured.err
 
 
 def test_version_without_a_command(capsys):
@@ -571,9 +580,98 @@ def test_ctrl_c_during_a_review_names_the_files_left(monkeypatch, tmp_path, caps
         def review(self, change, pressed, box):
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli.repo, "changes", lambda *arguments: (changes, []))
+    monkeypatch.setattr(cli.repo, "changes", lambda *arguments: (changes, [], ""))
     monkeypatch.setattr(cli.reviewers, "create", lambda *args, **options: Interrupted())
     args = ["--no-sandbox", "review", "ollama:pretend", "--repo", str(tmp_path), "--base", "main"]
 
     assert cli.main(args) == 130
     assert "Not reviewed: a.py\nNot reviewed: b.py\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("reviewer", [reviewers.Snapshot(), reviewers.Structure()])
+def test_a_test_that_knows_only_how_the_code_looks_proves_nothing(reviewer):
+    box = Process()
+
+    def look(task):
+        findings = reviewer.review(task.change("bad"), False, box).findings
+        return findings, judge(task, findings[0]["proof"], box)
+
+    # Several at a time: each runs a number of tests, and starting Python takes long on Windows.
+    with ThreadPoolExecutor(8) as pool:
+        looked = list(pool.map(look, TASKS))
+    for task, (findings, results) in zip(TASKS, looked, strict=True):
+        # It tells the two versions apart, and only the copies show that it knows nothing.
+        assert (results["bad"].outcome, results["good"].outcome) == ("assert", "pass")
+        assert not any(proven(task, finding | {"tests": results}) for finding in findings)
+
+
+@pytest.mark.parametrize("task", TASKS, ids=lambda task: task.id)
+def test_the_rewritten_copies_behave_like_the_code(task):
+    box = Process()
+    for version in ("good", "bad"):
+        change = task.change(version)
+        copy = rewritten(change)
+        assert copy.files[task.file] != change.files[task.file]
+        expected = box.run(change, task.hidden_test).outcome
+        assert box.run(copy, task.hidden_test).outcome == expected, copy.files[task.file].decode()
+
+
+def test_the_copies_keep_the_names_that_others_see():
+    code = (
+        "count = 0\n\n\ndef total(items, *more, start=0):\n"
+        '    """Add up."""\n    global count\n    count = 1\n'
+        "    result, seen = start, []\n    for item in items:\n        result += item\n"
+        "    def add():\n        return seen\n"
+        "    try:\n        import math as maths\n    except ImportError as error:\n"
+        "        raise error\n"
+        "    return result + maths.floor(0.5) + len([item for item in more]) + len(add())\n"
+    )
+    text = rewritten(project({"a.py": code})).files["a.py"].decode()
+    assert "result_" in text and "items" in text and "start=0" in text
+    for kept in ("seen", "item", "count", "maths", "error", "more"):
+        assert f"{kept}_" not in text
+    change = project({"a.py": text})
+    assert Process().run(change, "from a import total\nassert total([1, 2], 3) == 4")[0] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("model", "cloud"),
+    [
+        ("gemma4:cloud", True),
+        ("gpt-oss:20b-cloud", True),
+        ("pretend", False),
+        # A name that does not say it: only Ollama knows where the model runs.
+        ("renamed", True),
+        ("cloudy:7b", False),
+    ],
+)
+def test_a_cloud_model_needs_permission(monkeypatch, tmp_path, capsys, model, cloud):
+    entries = [{"name": "renamed:latest", "digest": "0" * 12, "remote_host": "https://ollama.com"}]
+    monkeypatch.setattr(reviewers.Ollama, "_request", lambda *_, **__: {"models": entries})
+    monkeypatch.setattr(cli, "review", lambda *_, **__: 0)
+    command = ["--no-sandbox", "review", f"ollama:{model}", "--repo", str(tmp_path), "--base", "x"]
+    assert cli.main(command) == (2 if cloud else 0)
+    assert ("would leave this computer" in capsys.readouterr().err) == cloud
+    assert cli.main([*command, "--allow-cloud"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("host", "said"),
+    [
+        ("", None),
+        ("localhost:1234", None),
+        ("http://[::1]:11434", None),
+        ("gpu", "http://gpu:11434"),
+        ("https://me:secret@models.example.org", "https://models.example.org"),
+    ],
+)
+def test_another_computer_is_named(monkeypatch, tmp_path, capsys, host, said):
+    monkeypatch.setenv("OLLAMA_HOST", host)
+    monkeypatch.setattr(reviewers.Ollama, "_request", lambda *_, **__: {"models": []})
+    monkeypatch.setattr(cli, "review", lambda *_, **__: 0)
+    command = ["--no-sandbox", "review", "ollama:any", "--repo", str(tmp_path), "--base", "x"]
+    assert cli.main(command) == 0
+    err = capsys.readouterr().err
+    assert err == (f"provenbugs: your code is sent to {said}\n" if said else "")
+    assert "secret" not in err

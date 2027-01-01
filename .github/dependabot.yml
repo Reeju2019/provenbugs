@@ -1,0 +1,11 @@
+# Pinned things become old, and old is not safe either. Updates come as pull requests.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /src/provenbugs
+    schedule:
+      interval: monthly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
