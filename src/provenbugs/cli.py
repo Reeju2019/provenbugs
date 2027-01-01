@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from importlib.metadata import version
@@ -188,8 +189,8 @@ def _look(changes, models, box, show_all, save_tests, report, saved, say, note, 
                     answered.add(change.file)
                     report.reviewed += 1
                 for finding in _once(change, answer.findings):
-                    result = box.run(change, finding["proof"])
-                    if not result.failed and not show_all:
+                    result = _review_test(change, finding["proof"], box)
+                    if not result.failed and result.outcome != "inconsistent" and not show_all:
                         report.hidden += 1
                         continue
                     if result.failed and result.limit and not show_all:
@@ -235,6 +236,29 @@ def _look(changes, models, box, show_all, save_tests, report, saved, say, note, 
                 print(f"Not reviewed{by}: {one_line(change.file)}", file=stream)
         raise
     return needs_packages
+
+
+def _review_test(change: Change, proof: str, box) -> Result:
+    """Check a review finding twice, then a third time if the outcomes agree.
+
+    Keep invalid tests and sandbox limits separate. A timeout ends the check immediately.
+    A disagreement is a finding to inspect, not proof of a bug.
+    """
+    first = box.run(change, proof)
+    if first.outcome in ("invalid", "timeout") or first.limit:
+        return first
+    counts = Counter([first.outcome])
+    hinted = first if first.hint else None
+    for _ in range(2):
+        result = box.run(change, proof)
+        if result.outcome == "invalid" or result.limit:
+            return result
+        counts[result.outcome] += 1
+        hinted = hinted or (result if result.hint else None)
+        if result.outcome != first.outcome:
+            detail = ", ".join(f"{outcome}: {number}" for outcome, number in counts.items())
+            return Result("inconsistent", detail)
+    return hinted or first
 
 
 def _answer(reviewer, change: Change, box) -> tuple[reviewers.Review | None, str]:
