@@ -24,6 +24,30 @@ FOLDER = Path(__file__).parent.parent / "tasks"
 PROOF = "from paging import last_page\nassert last_page(10, 10) == 1"
 
 
+def test_unexpected_review_error_leaves_out_only_that_file(monkeypatch, capsys, tmp_path):
+    changes = [
+        Change("t", "d", name, "", "x = 1\n", {name: b"x = 1\n"})
+        for name in ("first.py", "second.py")
+    ]
+
+    class BrokenReviewer:
+        def review(self, change, pressure, box):
+            if change.file == "first.py":
+                raise RuntimeError("boom")
+            return reviewers.Review()
+
+    class Box:
+        def run(self, change, test):
+            return type("Result", (), {"outcome": "pass"})()
+
+    monkeypatch.setattr(cli.repo, "changes", lambda *args: (changes, [], ""))
+    assert cli.review(tmp_path, "main", [BrokenReviewer()], Box(), False) == 2
+    captured = capsys.readouterr()
+    assert "Files reviewed: 1. Findings: 0." in captured.out
+    assert "Not reviewed: first.py: RuntimeError: boom" in captured.out
+    assert "Traceback" in captured.err
+
+
 def test_version_without_a_command(capsys):
     with pytest.raises(SystemExit) as exit_info:
         cli.main(["--version"])

@@ -456,8 +456,8 @@ class Ollama(Model):
         if not isinstance(message, dict) or not isinstance(message.get("content"), str):
             raise BadReplyError("missing message content from Ollama")
         review.seconds = round(review.seconds + time.monotonic() - start, 1)
-        review.tokens_in += reply.get("prompt_eval_count", 0)
-        review.tokens_out += reply.get("eval_count", 0)
+        review.tokens_in += _count(reply.get("prompt_eval_count"))
+        review.tokens_out += _count(reply.get("eval_count"))
         review.answers.append(message["content"])
         # An answer that was cut off, or that cannot be read, is asked for again.
         if cache and reply.get("done_reason") != "length" and _is_usable(message["content"]):

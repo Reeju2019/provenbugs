@@ -5,13 +5,14 @@ import os
 import re
 import secrets
 import sys
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
 from threading import TIMEOUT_MAX
 from unicodedata import category
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from . import output, repo, requirements, reviewers, settings
 from .cache import Cache
@@ -314,6 +315,16 @@ def _ask(reviewer, change: Change, box) -> tuple[reviewers.Review | None, str]:
         return None, str(error)
     except reviewers.AnswerTimeoutError:
         return None, "the model took longer than the time limit, try a longer --timeout"
+    except Exception as error:
+        # Transport and unavailable-model errors are fatal to the review.
+        if isinstance(error, URLError) or (
+            isinstance(error, ValueError) and isinstance(error.__cause__, URLError)
+        ):
+            raise
+        for line in traceback.format_exc().splitlines():
+            print(_no_commands(line), file=sys.stderr)
+        print("Please report this error on GitHub.", file=sys.stderr)
+        return None, f"{type(error).__name__}: {_no_commands(str(error))}"
 
 
 def _from_outside(change: Change, loads: Result) -> bool:
