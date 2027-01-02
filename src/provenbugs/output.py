@@ -18,6 +18,7 @@ SAID = {
     "timeout": "never ends",
     "pass": "passes, so it shows nothing",
     "invalid": "is broken",
+    "inconsistent": "is inconsistent",
 }
 # The kinds of findings, by what the test did. GitHub groups results with them.
 RULES = {
@@ -26,6 +27,7 @@ RULES = {
     "timeout": ("never-ends", "The changed code never ends"),
     "import": ("breaks-import", "The change breaks the import of a file"),
     "pass": ("not-proven", "A finding whose test shows nothing"),
+    "inconsistent": ("inconsistent-test", "A test gives different outcomes"),
 }
 
 

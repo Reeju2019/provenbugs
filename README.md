@@ -9,7 +9,7 @@
 It is two things:
 
 - **A benchmark:** 48 small Python changes, each once with a bug and once as a correct twin.
-- **A tool:** `provenbugs review` lets a model on your own computer review your changes, and hides every finding whose test does not fail.
+- **A tool:** `provenbugs review` lets a model on your own computer review your changes, and hides findings whose tests consistently pass.
 
 It costs nothing and needs no key, and with a model that you downloaded no code leaves your computer.
 
@@ -188,13 +188,15 @@ A file that is too long to send whole, more than about 12,000 characters, is sen
 
 A file or folder whose name is not a Python name, such as `load-data.py` or `0001_initial.py`, is imported in the test under a name made from it: `load_data` or `_0001_initial`. The same goes for a file or folder at the top with the name of a module of Python: `signal.py` is imported as `signal_`.
 
-It ends with 0 if there is nothing to say, 1 if there are findings, and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name your requirements file:
+It ends with 0 if there is nothing to say, 1 if there are findings (including inconsistent tests), and 2 if a file could not be reviewed. The tests run in a container that has only Python and pytest. If your code needs other packages, name your requirements file:
 
 ```bash
 provenbugs review ollama:qwen3.5:9b --requirements requirements.txt
 ```
 
 The first call builds an image with pytest and these packages, and later calls use it until the file changes. A wheel or archive that the file names must be in its folder; a folder, such as `-e .`, cannot be installed. Building the image uses the network and can run code of the packages, so use it only with a file that you trust. The tests still run without network. You can also name an image of your own, with your packages and pytest, with `--image`.
+
+Review checks a finding twice, including after a pass. If the outcomes agree it checks a third time; it stops at the first disagreement, timeout, invalid test or sandbox limit. A disagreement is shown as inconsistent with the observed outcome counts, not as proof of a bug. Three matching outcomes are not a guarantee of stability. Benchmark scoring is unchanged.
 
 If the test of a finding also fails a check on your code as it was before the change, `review` says so: the bug may be old, or the test may expect the wrong thing. The finding still counts.
 
